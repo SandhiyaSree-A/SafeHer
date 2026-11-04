@@ -19,8 +19,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.safeher.app.ui.chatbot.TrafficChatbotScreen
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Shield
+import com.safeher.app.ui.theme.*
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
@@ -49,6 +55,7 @@ enum class UserHomeTab(val title: String, val icon: ImageVector) {
 fun UserHomeScreen(
     user: User,
     onSignOut: () -> Unit,
+    onNavigateToSheild: () -> Unit = {},
     onUserUpdated: (User) -> Unit = {},
     homeViewModel: HomeViewModel = viewModel(),
     profileViewModel: ProfileViewModel = viewModel(),
@@ -196,6 +203,71 @@ fun UserHomeScreen(
                                 com.safeher.app.ui.journey.HomeAddressProfileCard(
                                     user = user
                                 )
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                // SHEild – Self-Defence Learning Card
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onNavigateToSheild() },
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = PalePinkSurface
+                                    ),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = com.safeher.app.R.drawable.ic_sheild_logo),
+                                            contentDescription = "SHEild Logo",
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(RoundedCornerShape(14.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+
+                                        Spacer(modifier = Modifier.width(14.dp))
+
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = "SHEild",
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = DarkPinkBrownText
+                                                )
+                                                Text(
+                                                    text = " – Self-Defence",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = DuskyPinkPrimary
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "Learn, prepare and protect yourself.",
+                                                fontSize = 12.sp,
+                                                color = DarkPinkBrownTextVariant,
+                                                lineHeight = 16.sp
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.width(8.dp))
+
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            contentDescription = "Open SHEild",
+                                            tint = DarkPinkBrownOutline,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
 
                                 Spacer(modifier = Modifier.height(16.dp))
 

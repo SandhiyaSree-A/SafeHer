@@ -15,6 +15,8 @@ import com.safeher.app.ui.auth.AuthScreen
 import com.safeher.app.ui.auth.AuthViewModel
 import com.safeher.app.ui.offline.OfflineBanner
 import com.safeher.app.ui.user.UserHomeScreen
+import com.safeher.app.ui.sheild.SheildHomeScreen
+import com.safeher.app.ui.sheild.SheildViewModel
 
 @Composable
 fun SafeHerNavGraph(
@@ -23,6 +25,7 @@ fun SafeHerNavGraph(
     onSignOut: () -> Unit
 ) {
     var currentUserState by remember { mutableStateOf<User?>(null) }
+    val sheildViewModel: SheildViewModel = viewModel()
 
     Column(modifier = Modifier.fillMaxSize()) {
         OfflineBanner()
@@ -53,6 +56,9 @@ fun SafeHerNavGraph(
                 currentUserState?.let { user ->
                     UserHomeScreen(
                         user = user,
+                        onNavigateToSheild = {
+                            navController.navigate(Screen.SheildLearning.route)
+                        },
                         onUserUpdated = { updatedUser ->
                             currentUserState = updatedUser
                         },
@@ -62,6 +68,18 @@ fun SafeHerNavGraph(
                             navController.navigate(Screen.Auth.route) {
                                 popUpTo(Screen.UserHome.route) { inclusive = true }
                             }
+                        }
+                    )
+                }
+            }
+
+            composable(Screen.SheildLearning.route) {
+                currentUserState?.let { user ->
+                    SheildHomeScreen(
+                        user = user,
+                        viewModel = sheildViewModel,
+                        onBack = {
+                            navController.popBackStack()
                         }
                     )
                 }
@@ -102,9 +120,7 @@ fun SafeHerNavGraph(
 
             composable(Screen.TrafficChatbot.route) {
                 com.safeher.app.ui.chatbot.TrafficChatbotScreen(
-                    onNavigateBack = {
-                        navController.popBackStack()
-                    }
+                    onBack = { navController.popBackStack() }
                 )
             }
         }
