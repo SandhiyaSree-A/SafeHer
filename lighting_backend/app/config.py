@@ -11,7 +11,7 @@ NASA_DATA_DIR = os.getenv("NASA_DATA_DIR", "data/nasa")
 WORLDPOP_API_KEY = os.getenv("WORLDPOP_API_KEY", "")
 WORLDPOP_BASE_URL = os.getenv("WORLDPOP_BASE_URL", "https://api.worldpop.org/v1/services/stats")
 
-OVERPASS_BASE_URL = os.getenv("OVERPASS_BASE_URL", "http://overpass-api.de/api/interpreter")
+OVERPASS_BASE_URL = os.getenv("OVERPASS_BASE_URL", "https://overpass-api.de/api/interpreter")
 
 ITD_DATA_DIR = os.getenv("ITD_DATA_DIR", "data/itd")
 STREETSCOPE_DATA_DIR = os.getenv("STREETSCOPE_DATA_DIR", "data/streetscope")

@@ -344,6 +344,8 @@ def get_latest_nasa_file(
     longitude,
     max_days_back=30
 ):
+    if not EARTHDATA_TOKEN:
+        raise RuntimeError('EARTHDATA_TOKEN is missing from .env')
     """
     Search backwards until an available
     NASA VNP46A2 tile is found.

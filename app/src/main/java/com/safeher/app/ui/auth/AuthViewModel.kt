@@ -54,10 +54,10 @@ class AuthViewModel(
     val verificationId: StateFlow<String> = _verificationId.asStateFlow()
 
     private val _otpError = MutableStateFlow<String?>(null)
-val otpError: StateFlow<String?> = _otpError.asStateFlow()
+    val otpError: StateFlow<String?> = _otpError.asStateFlow()
 
-private val _isVerifyingOtp = MutableStateFlow(false)
-val isVerifyingOtp: StateFlow<Boolean> = _isVerifyingOtp.asStateFlow()
+    private val _isVerifyingOtp = MutableStateFlow(false)
+    val isVerifyingOtp: StateFlow<Boolean> = _isVerifyingOtp.asStateFlow()
 
     fun toggleAuthMode(signUp: Boolean) {
         _isSignUpMode.value = signUp
@@ -95,71 +95,70 @@ val isVerifyingOtp: StateFlow<Boolean> = _isVerifyingOtp.asStateFlow()
 
     // SIGNUP FLOW: Step 1 -> Send OTP
     fun sendSignupOtp(activity: Activity) {
-    val nameVal = _name.value.trim()
-    val phoneVal = PhoneUtils.normalizeIndian(_phoneNumber.value.trim())
+        val nameVal = _name.value.trim()
+        val phoneVal = PhoneUtils.normalizeIndian(_phoneNumber.value.trim())
 
-    if (nameVal.isEmpty()) {
-        _uiState.value = AuthUiState.Error("Please enter your name.")
-        return
-    }
-    if (!PhoneUtils.isValidIndianMobile(phoneVal)) {
-        _uiState.value = AuthUiState.Error("Enter a valid 10-digit Indian mobile number.")
-        return
-    }
-    _phoneNumber.value = phoneVal   // shows +91XXXXXXXXXX on the OTP screen
-    _otpError.value = null
-    _uiState.value = AuthUiState.Loading
+        if (nameVal.isEmpty()) {
+            _uiState.value = AuthUiState.Error("Please enter your name.")
+            return
+        }
+        if (!PhoneUtils.isValidIndianMobile(phoneVal)) {
+            _uiState.value = AuthUiState.Error("Enter a valid 10-digit Indian mobile number.")
+            return
+        }
+        _phoneNumber.value = phoneVal
+        _otpError.value = null
+        _uiState.value = AuthUiState.Loading
 
-    val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-        override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-            // Instant / auto-retrieved SMS: verify for real
-            repository.signInWithPhoneCredential(
-                credential,
-                onSuccess = { _uiState.value = AuthUiState.OtpVerified },
-                onFailure = { _uiState.value = AuthUiState.Error(it.localizedMessage ?: "Verification failed.") }
-            )
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                repository.signInWithPhoneCredential(
+                    credential,
+                    onSuccess = { _uiState.value = AuthUiState.OtpVerified },
+                    onFailure = { _uiState.value = AuthUiState.Error(it.localizedMessage ?: "Verification failed.") }
+                )
+            }
+
+            override fun onVerificationFailed(e: FirebaseException) {
+                val rawMsg = e.localizedMessage ?: "Phone verification failed."
+                val errorMsg = if (rawMsg.contains("PERMISSION_DENIED", ignoreCase = true)) {
+                    "Firebase Phone Auth permission error. Enable the Phone provider and add your SHA-1/SHA-256 fingerprints in Firebase Console."
+                } else rawMsg
+                _uiState.value = AuthUiState.Error(errorMsg)
+            }
+
+            override fun onCodeSent(verificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
+                _verificationId.value = verificationId
+                _uiState.value = AuthUiState.OtpSent
+            }
         }
 
-        override fun onVerificationFailed(e: FirebaseException) {
-            val rawMsg = e.localizedMessage ?: "Phone verification failed."
-            val errorMsg = if (rawMsg.contains("PERMISSION_DENIED", ignoreCase = true)) {
-                "Firebase Phone Auth permission error. Enable the Phone provider and add your SHA-1/SHA-256 fingerprints in Firebase Console."
-            } else rawMsg
-            _uiState.value = AuthUiState.Error(errorMsg)
-        }
-
-        override fun onCodeSent(verificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
-            _verificationId.value = verificationId
-            _uiState.value = AuthUiState.OtpSent
-        }
+        repository.sendOtp(phoneVal, activity, callbacks)
     }
-
-    repository.sendOtp(phoneVal, activity, callbacks)
-}
 
     // SIGNUP FLOW: Step 2 -> Verify OTP
     fun verifySignupOtp() {
-    val code = _otpCode.value.trim()
-    if (code.length < 6) {
-        _otpError.value = "Please enter the 6-digit OTP code."
-        return
-    }
-    _otpError.value = null
-    _isVerifyingOtp.value = true
-
-    val credential = PhoneAuthProvider.getCredential(_verificationId.value, code)
-    repository.signInWithPhoneCredential(
-        credential,
-        onSuccess = {
-            _isVerifyingOtp.value = false
-            _uiState.value = AuthUiState.OtpVerified
-        },
-        onFailure = {
-            _isVerifyingOtp.value = false
-            _otpError.value = "Incorrect or expired OTP. Please try again."
+        val code = _otpCode.value.trim()
+        if (code.length < 6) {
+            _otpError.value = "Please enter the 6-digit OTP code."
+            return
         }
-    )
-}
+        _otpError.value = null
+        _isVerifyingOtp.value = true
+
+        val credential = PhoneAuthProvider.getCredential(_verificationId.value, code)
+        repository.signInWithPhoneCredential(
+            credential,
+            onSuccess = {
+                _isVerifyingOtp.value = false
+                _uiState.value = AuthUiState.OtpVerified
+            },
+            onFailure = {
+                _isVerifyingOtp.value = false
+                _otpError.value = "Incorrect or expired OTP. Please try again."
+            }
+        )
+    }
 
     // SIGNUP FLOW: Step 3 -> Set Password & Create Account
     fun completeSignupWithPassword() {
@@ -221,25 +220,29 @@ val isVerifyingOtp: StateFlow<Boolean> = _isVerifyingOtp.asStateFlow()
         )
     }
 
+    /**
+     * Checks existing authenticated session and enforces re-reading the role
+     * from Firestore server truth on app restart before routing.
+     */
     fun checkExistingSession() {
-    val currentUser = repository.getCurrentUser()
-    if (currentUser != null) {
-        if (currentUser.email.isNullOrBlank()) {   // phone verified, signup never finished
-            repository.signOut()
-            return
+        val currentUser = repository.getCurrentUser()
+        if (currentUser != null) {
+            if (currentUser.email.isNullOrBlank()) {
+                repository.signOut()
+                return
+            }
+            _uiState.value = AuthUiState.Loading
+            repository.syncUserDocument(
+                uid = currentUser.uid,
+                phone = currentUser.phoneNumber ?: "",
+                forceServerFetch = true,
+                onSuccess = { user -> _uiState.value = AuthUiState.Success(user) },
+                onFailure = { _uiState.value = AuthUiState.Idle }
+            )
         }
-        _uiState.value = AuthUiState.Loading
-        repository.syncUserDocument(
-            uid = currentUser.uid,
-            phone = currentUser.phoneNumber ?: "",
-            onSuccess = { user -> _uiState.value = AuthUiState.Success(user) },
-            onFailure = { _uiState.value = AuthUiState.Idle }
-        )
     }
-}
 
     fun resetState() {
         _uiState.value = AuthUiState.Idle
     }
 }
-

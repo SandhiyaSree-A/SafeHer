@@ -70,6 +70,18 @@ data class RouteOption(
     val safetiPinMetrics: SafetiPinMetrics = SafetiPinMetrics(),
     val disclaimer: String = "Risk-awareness estimate for prototype/demo purposes only, not a guarantee of real-world safety or crime prediction",
     val points: List<RoutePoint> = emptyList(),
+    val isNightMode: Boolean = false,
+    val cctvScore: Double = 0.0,
+    val policeScore: Double = 0.0,
+    val safeHarborScore: Double = 0.0,
+    val streetlightScore: Double = 0.0,
+    val transitScore: Double = 0.0,
+    val footpathScore: Double = 0.0,
+    val roadConditionScore: Double = 0.0,
+    val accidentBlackspotScore: Double = 100.0,
+    val emergencyHelpCenterScore: Double = 0.0,
+    val cellularCoverageScore: Double = 100.0,
+    val blackspotAlerts: List<String> = emptyList(),
     /** Historical DB-averaged trust scores for this corridor; null on first computation. */
     val historicalTrust: HistoricalTrustData? = null
 )

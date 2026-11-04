@@ -95,6 +95,17 @@ Users can trigger an SOS alert, monitor active journeys, store emergency contact
 | **Offline Mode** | Room DB + WorkManager queue syncs route feedback and saved routes when offline |
 | **Route Rating** | Users can rate a route safe/unsafe with reasons after completing a journey |
 
+### Web Admin Dashboard (Security Operations Center)
+
+| Feature | Description |
+|---|---|
+| **Real-time SOS Triage** | Live WebSocket connection to Firestore `sos_alerts` with unacknowledged-first sort |
+| **Interactive SOC Map** | Dark-themed Leaflet map with color-coded status pins & coordinate offset for overlapping incidents |
+| **Emergency Chime & Notifications** | Web Audio API dual-tone chime + browser desktop push notifications on new active alerts |
+| **Delayed Response Warnings** | Active alerts older than 2 minutes trigger glowing red warning cards and badges |
+| **Incident Dossier & Resolution** | Full victim dossier with direct-dial links, Google Maps GPS link, and resolution note logging |
+| **Role-Based Auth** | Protected by Firebase Auth + Firestore `security_room_admin` role verification |
+
 ### Lighting Backend
 
 | Endpoint | Method | Description |
@@ -488,11 +499,34 @@ Key design decisions:
 
 ---
 
+## Admin Accounts & Security Room Promotion
+
+Admin ("Security Room") accounts are protected against privilege escalation. Client applications cannot set or modify user roles. Admin accounts are promoted exclusively through the Firebase Console or by using the Firebase Admin SDK script:
+
+```bash
+# Promote a user to security_room_admin via the Admin SDK
+python scripts/set_admin_role.py <USER_UID>
+```
+
+Alternatively, in the Firebase Console:
+1. Open **Firestore Database** -> `users` collection.
+2. Select the document matching the admin's `UID`.
+3. Set or update the field: `role` = `"security_room_admin"`.
+
+### Deploying Firestore Indexes
+The Admin Control Center queries SOS alerts by composite fields (`status` and `timestamp`). Deploy the composite indexes defined in `firestore.indexes.json`:
+
+```bash
+firebase deploy --only firestore:indexes
+```
+
+---
+
 ## Firestore Security Rules
 
 | Collection | Read | Write |
 |---|---|---|
-| `users/{userId}` | Public | Authenticated owner or Admin |
+| `users/{userId}` | Owner or Admin | Owner (create with role="user"); Owner/Admin (update, role immutable) |
 | `users/{userId}/emergency_contacts` | Owner or Admin | Owner or Admin |
 | `sos_alerts/{alertId}` | Owner or Admin | Owner (create); Owner/Admin (update) |
 | `journeys/{journeyId}` | Owner or Admin | Owner or Admin |
@@ -562,3 +596,33 @@ Make sure the admin user's Firestore document at `users/{uid}` has the field:
 ## License
 
 This project is built for hackathon/demo purposes. All risk scores are estimates only and must not be used as a substitute for professional safety advice.
+
+---
+
+## Security Room Admin Dashboard & Verification
+
+### Deployment Commands
+
+```bash
+# 1. Deploy Firestore Security Rules & Indexes
+firebase deploy --only firestore:rules
+firebase deploy --only firestore:indexes
+
+# 2. Deploy Cloud Functions (including onCreate SOS hotspot trigger)
+firebase deploy --only functions
+
+# 3. Promote an admin user (sets users/{uid}.role = "security_room_admin")
+python scripts/set_admin_role.py <USER_UID> --credentials serviceAccountKey.json
+```
+
+### Hotspot Data Sources Note
+- **Cloud Functions (`functions/main.py`)**: Automatically computes privacy-safe ~150 m SOS hotspot clusters in Firestore `sos_hotspots` collection using salted SHA-256 user hashes.
+- **Backend Service (`lighting_backend/app/services/sos_hotspot_service.py`)**: Can read from either Supabase PostgreSQL (`SOS_SOURCE=postgres`) or Firestore (`SOS_SOURCE=firestore`). The Admin SDK ignores client rules.
+
+### Concurrent Transaction Verification Checklist
+1. Open the Security Room Dashboard on two devices (or mobile app + web dashboard) simultaneously.
+2. Select the same active SOS incident.
+3. Tap **Acknowledge** on both devices at the same second.
+4. **Expected Result**:
+   - Exactly **one** admin succeeds and marks the alert acknowledged.
+   - The other admin receives an atomic conflict response: `Already acknowledged by <AdminName>` via Snackbar/Notification, preventing duplicate work.

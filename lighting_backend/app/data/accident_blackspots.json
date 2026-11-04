@@ -1,0 +1,169 @@
+{
+  "accident_blackspots": [
+    {
+      "id": "BS_01",
+      "name": "Kathipara Junction - GST Road Interchange",
+      "lat": 13.0067,
+      "lng": 80.2031,
+      "severity": "critical",
+      "fatalities_3yr": 14,
+      "description": "Multi-level flyover merge with heavy night commercial freight and high-speed blind turns."
+    },
+    {
+      "id": "BS_02",
+      "name": "Koyambedu Roundabout - Inner Ring Road",
+      "lat": 13.0694,
+      "lng": 80.1948,
+      "severity": "critical",
+      "fatalities_3yr": 12,
+      "description": "Bus terminus exit with high pedestrian-vehicle conflict and heavy night bus transit."
+    },
+    {
+      "id": "BS_03",
+      "name": "Maduravoyal - Poonamallee High Road Junction",
+      "lat": 13.0642,
+      "lng": 80.1654,
+      "severity": "high",
+      "fatalities_3yr": 9,
+      "description": "Elevated corridor construction zone with narrow lanes and uneven road surface."
+    },
+    {
+      "id": "BS_04",
+      "name": "Sholinganallur Junction - OMR & Medavakkam Link",
+      "lat": 12.9010,
+      "lng": 80.2279,
+      "severity": "high",
+      "fatalities_3yr": 8,
+      "description": "Wide multi-lane intersection with high-speed vehicle flow and sparse pedestrian crossing islands."
+    },
+    {
+      "id": "BS_05",
+      "name": "Guindy - CIPET Junction",
+      "lat": 13.0102,
+      "lng": 80.2087,
+      "severity": "moderate",
+      "fatalities_3yr": 6,
+      "description": "Industrial zone intersection with poor night illumination and fast container traffic."
+    },
+    {
+      "id": "BS_06",
+      "name": "Thiruvanmiyur Signal - ECR Start",
+      "lat": 12.9830,
+      "lng": 80.2594,
+      "severity": "moderate",
+      "fatalities_3yr": 5,
+      "description": "Transition point from city speed to East Coast Road highway speed."
+    },
+    {
+      "id": "BS_07",
+      "name": "Chromepet MIT Flyover - GST Road",
+      "lat": 12.9516,
+      "lng": 80.1412,
+      "severity": "high",
+      "fatalities_3yr": 11,
+      "description": "Narrow pedestrian underpass with speeding night inter-city transport."
+    },
+    {
+      "id": "BS_08",
+      "name": "Padi Flyover - Jawaharlal Nehru Road",
+      "lat": 13.0967,
+      "lng": 80.1878,
+      "severity": "moderate",
+      "fatalities_3yr": 6,
+      "description": "High-curvature descent with sharp blind spots."
+    }
+  ],
+  "emergency_help_centers": [
+    {
+      "id": "AWPS_01",
+      "name": "All-Women Police Station (AWPS) - Thousand Lights",
+      "type": "awps",
+      "lat": 13.0569,
+      "lng": 80.2503,
+      "phone": "044-28448100",
+      "is_24_7": true
+    },
+    {
+      "id": "AWPS_02",
+      "name": "All-Women Police Station (AWPS) - Guindy",
+      "type": "awps",
+      "lat": 13.0068,
+      "lng": 80.2125,
+      "phone": "044-22500100",
+      "is_24_7": true
+    },
+    {
+      "id": "AWPS_03",
+      "name": "All-Women Police Station (AWPS) - Adyar",
+      "type": "awps",
+      "lat": 12.9982,
+      "lng": 80.2564,
+      "phone": "044-24912100",
+      "is_24_7": true
+    },
+    {
+      "id": "AWPS_04",
+      "name": "All-Women Police Station (AWPS) - T. Nagar",
+      "type": "awps",
+      "lat": 13.0418,
+      "lng": 80.2341,
+      "phone": "044-28151100",
+      "is_24_7": true
+    },
+    {
+      "id": "AWPS_05",
+      "name": "All-Women Police Station (AWPS) - Mylapore",
+      "type": "awps",
+      "lat": 13.0337,
+      "lng": 80.2676,
+      "phone": "044-24641100",
+      "is_24_7": true
+    },
+    {
+      "id": "AWPS_06",
+      "name": "All-Women Police Station (AWPS) - Tambaram",
+      "type": "awps",
+      "lat": 12.9249,
+      "lng": 80.1280,
+      "phone": "044-22261100",
+      "is_24_7": true
+    },
+    {
+      "id": "CTRL_01",
+      "name": "112 ERSS Central Command & Control Center",
+      "type": "control_room",
+      "lat": 13.0827,
+      "lng": 80.2707,
+      "phone": "112",
+      "is_24_7": true
+    },
+    {
+      "id": "PINK_01",
+      "name": "Marina Beach Women Safety Help Booth",
+      "type": "pink_booth",
+      "lat": 13.0500,
+      "lng": 80.2824,
+      "phone": "1091",
+      "is_24_7": true
+    }
+  ],
+  "known_cellular_dead_zones": [
+    {
+      "id": "DZ_01",
+      "name": "Pallikaranai Marshland Bypass (Interior Stretch)",
+      "lat": 12.9350,
+      "lng": 80.2050,
+      "radius_m": 450,
+      "notes": "Weak 4G signal with frequent packet drops between 23:00 and 05:00."
+    },
+    {
+      "id": "DZ_02",
+      "name": "Madhavaram Lake Perimeter Road",
+      "lat": 13.1550,
+      "lng": 80.2210,
+      "radius_m": 400,
+      "notes": "Isolated perimeter with patchy network coverage."
+    }
+  ]
+}
+

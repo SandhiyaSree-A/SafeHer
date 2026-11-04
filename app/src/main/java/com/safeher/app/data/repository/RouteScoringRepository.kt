@@ -69,8 +69,10 @@ class RouteScoringRepository {
 
             // STEP 3: Backend Route Analysis endpoint (FastAPI + NASA + OSRM)
             val backendResult = try {
+                android.util.Log.d("RouteScoringRepo", "Calling backend on port 8080...")
                 fetchBackendRoutes(effectiveOriginLat, effectiveOriginLng, destLat, destLng, destinationQuery, transportMode)
             } catch (e: Exception) {
+                android.util.Log.e("RouteScoringRepo", "Backend analysis failed: " + e.message, e)
                 null
             }
 
@@ -116,8 +118,8 @@ class RouteScoringRepository {
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
-        conn.connectTimeout = 8000
-        conn.readTimeout = 12000
+        conn.connectTimeout = 12000
+        conn.readTimeout = 45000
 
         val requestJson = JSONObject().apply {
             put("source_lat", originLat)
@@ -129,6 +131,7 @@ class RouteScoringRepository {
             put("user_id", userId)
             put("session_id", sessionId)
             put("destination_address", destinationQuery)
+            put("hour", java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
         }
 
         conn.outputStream.use { output ->
@@ -220,6 +223,26 @@ class RouteScoringRepository {
                 )
             }
 
+            val isNightMode = route.optString("mode", "") == "night_mode" || json.optString("mode", "") == "night_mode"
+            val nightFactors = route.optJSONObject("night_factors")
+            val cctvScore = nightFactors?.optDouble("cctv_score", 0.0) ?: 0.0
+            val policeScore = nightFactors?.optDouble("police_score", 0.0) ?: 0.0
+            val safeHarborScore = nightFactors?.optDouble("safe_harbor_score", 0.0) ?: 0.0
+            val streetlightScore = nightFactors?.optDouble("streetlight_score", 0.0) ?: 0.0
+            val transitScore = nightFactors?.optDouble("public_transit_score", 0.0) ?: 0.0
+            val footpathScore = nightFactors?.optDouble("footpath_score", 0.0) ?: 0.0
+            val roadConditionScore = nightFactors?.optDouble("road_condition_score", 0.0) ?: 0.0
+            val accidentBlackspotScore = nightFactors?.optDouble("accident_blackspot_score", 100.0) ?: 100.0
+            val emergencyHelpCenterScore = nightFactors?.optDouble("emergency_help_center_score", 0.0) ?: 0.0
+            val cellularCoverageScore = nightFactors?.optDouble("cellular_coverage_score", 100.0) ?: 100.0
+            val blackspotAlerts = mutableListOf<String>()
+            val alertsArr = nightFactors?.optJSONArray("blackspot_alerts")
+            if (alertsArr != null) {
+                for (k in 0 until alertsArr.length()) {
+                    blackspotAlerts.add(alertsArr.getString(k))
+                }
+            }
+
             routes.add(
                 RouteOption(
                     routeId = "route_$routeId",
@@ -244,7 +267,19 @@ class RouteScoringRepository {
                     sosHotspots = sosHotspots,
                     darkSpots = darkSpots,
                     points = points,
-                    historicalTrust = historicalTrust
+                    historicalTrust = historicalTrust,
+                    isNightMode = isNightMode,
+                    cctvScore = cctvScore,
+                    policeScore = policeScore,
+                    safeHarborScore = safeHarborScore,
+                    streetlightScore = streetlightScore,
+                    transitScore = transitScore,
+                    footpathScore = footpathScore,
+                    roadConditionScore = roadConditionScore,
+                    accidentBlackspotScore = accidentBlackspotScore,
+                    emergencyHelpCenterScore = emergencyHelpCenterScore,
+                    cellularCoverageScore = cellularCoverageScore,
+                    blackspotAlerts = blackspotAlerts
                 )
             )
         }
@@ -260,6 +295,9 @@ class RouteScoringRepository {
         query: String,
         transportMode: String = "driving"
     ): List<RouteOption> {
+        val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val isNightTime = (currentHour >= 20 || currentHour < 6)
+
         val dLat = destLat - originLat
         val dLng = destLng - originLng
 
@@ -288,7 +326,9 @@ class RouteScoringRepository {
         // 3 alternate route polylines
         val r1 = RouteOption(
             routeId = "route_1",
-            name = "Via Main Arterial Road (High Lighting)",
+            name = if (isNightTime) "SafeHer Midnight Guardian Route (High Lighting & Patrols)" else "Via Main Arterial Road (High Lighting)",
+            viaRoute = if (isNightTime) "via Well-lit Arterials & Safe Harbors" else "via Main Arterial Road",
+            majorAreasCovered = "Covers: Well-lit commercial avenues, 24/7 patrol corridors",
             transportMode = transportMode,
             distance = "4.8 km",
             duration = formatModeDuration(4.8),
@@ -301,19 +341,33 @@ class RouteScoringRepository {
             trafficScore = (r1Score * 0.72).coerceIn(10.0, 85.0),
             pedestrianScore = (r1Score * 0.75).coerceIn(10.0, 88.0),
             confidenceScore = 0.91,
-            crowdDensity = "HIGH",
+            crowdDensity = if (isNightTime) "LOW (Night Hours)" else "HIGH",
             disclaimer = disclaimerText,
             points = listOf(
                 RoutePoint(originLat, originLng),
                 RoutePoint(originLat + dLat * 0.3, originLng + dLng * 0.2),
                 RoutePoint(originLat + dLat * 0.7, originLng + dLng * 0.8),
                 RoutePoint(destLat, destLng)
-            )
+            ),
+            isNightMode = isNightTime,
+            cctvScore = 78.0,
+            policeScore = 85.0,
+            safeHarborScore = 90.0,
+            streetlightScore = 86.0,
+            transitScore = 72.0,
+            footpathScore = 80.0,
+            roadConditionScore = 85.0,
+            accidentBlackspotScore = 95.0,
+            emergencyHelpCenterScore = 88.0,
+            cellularCoverageScore = 98.0,
+            blackspotAlerts = emptyList()
         )
 
         val r2 = RouteOption(
             routeId = "route_2",
-            name = "Via Central Park Avenue",
+            name = if (isNightTime) "Alternative Route (Moderate Night Lighting)" else "Via Central Park Avenue",
+            viaRoute = if (isNightTime) "via Central Avenue" else "via Central Park Avenue",
+            majorAreasCovered = "Covers: Intermediate secondary avenues",
             transportMode = transportMode,
             distance = "5.5 km",
             duration = formatModeDuration(5.5, 2),
@@ -333,7 +387,19 @@ class RouteScoringRepository {
                 RoutePoint(originLat + dLat * 0.25, originLng + dLng * 0.45),
                 RoutePoint(originLat + dLat * 0.75, originLng + dLng * 0.55),
                 RoutePoint(destLat, destLng)
-            )
+            ),
+            isNightMode = isNightTime,
+            cctvScore = 55.0,
+            policeScore = 60.0,
+            safeHarborScore = 65.0,
+            streetlightScore = 68.0,
+            transitScore = 58.0,
+            footpathScore = 62.0,
+            roadConditionScore = 70.0,
+            accidentBlackspotScore = 80.0,
+            emergencyHelpCenterScore = 60.0,
+            cellularCoverageScore = 90.0,
+            blackspotAlerts = listOf("Caution: Moderate merge traffic area")
         )
 
         val route3Points = listOf(
@@ -345,7 +411,9 @@ class RouteScoringRepository {
 
         val r3 = RouteOption(
             routeId = "route_3",
-            name = "Via Service Bypass (Secondary Alley)",
+            name = if (isNightTime) "Isolated Bypass (Unlit / High Risk)" else "Via Service Bypass (Secondary Alley)",
+            viaRoute = "via Service Bypass",
+            majorAreasCovered = "Covers: Unlit service lanes, high risk at night",
             transportMode = transportMode,
             distance = "6.2 km",
             duration = formatModeDuration(6.2, 4),
@@ -362,7 +430,19 @@ class RouteScoringRepository {
             trafficCondition = "Congested Traffic (Avg 9 km/h)",
             disclaimer = disclaimerText,
             darkSpots = listOf(route3Points[1], route3Points[2]),
-            points = route3Points
+            points = route3Points,
+            isNightMode = isNightTime,
+            cctvScore = 20.0,
+            policeScore = 25.0,
+            safeHarborScore = 30.0,
+            streetlightScore = 35.0,
+            transitScore = 20.0,
+            footpathScore = 30.0,
+            roadConditionScore = 40.0,
+            accidentBlackspotScore = 45.0,
+            emergencyHelpCenterScore = 20.0,
+            cellularCoverageScore = 70.0,
+            blackspotAlerts = listOf("Isolated stretch / Poor lighting / High hazard")
         )
 
         return listOf(r1, r2, r3)

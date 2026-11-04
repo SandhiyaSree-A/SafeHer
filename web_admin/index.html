@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SafeHer - Security Room Control Center</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23FF4B6E'><path d='M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5zm-1 6h2v6h-2V8zm0 8h2v2h-2v-2z'/></svg>">
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            safeher: {
+              bg: '#FFF2F5',             // PalePinkBackground
+              surface: '#FFFFFF',        // PalePinkSurface
+              surfaceVar: '#FDE8ED',     // PalePinkSurfaceVariant
+              primary: '#FF4B6E',        // DuskyPinkPrimary (vibrant rose pink)
+              primaryHover: '#E83A5D',   // DuskyPinkTertiary
+              primaryLight: '#FFDDE4',   // PalePinkPrimaryContainer
+              secondary: '#4A152B',      // DuskyPinkSecondary (deep maroon / plum)
+              secondaryLight: '#FCE4EC', // PalePinkSecondaryContainer
+              tertiary: '#E83A5D',
+              tertiaryLight: '#FAD4DC',  // PalePinkTertiaryContainer
+              text: '#2D151E',           // DarkPinkBrownText
+              textMuted: '#6E4D57',      // DarkPinkBrownTextVariant
+              outline: '#E5B8C2',        // DarkPinkBrownOutline
+              errorContainer: '#FFE5EB',
+              onErrorContainer: '#8C1D18'
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Google Fonts: Inter / Poppins style -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Leaflet Map CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Firebase JS SDK (v10 compat) -->
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+
+  <style>
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+
+    /* Custom soft pink scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #FFF2F5; }
+    ::-webkit-scrollbar-thumb { background: #E5B8C2; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #D49BA8; }
+
+    /* Pulsing animations for active alerts */
+    @keyframes alertGlow {
+      0%, 100% { box-shadow: 0 0 15px rgba(255, 75, 110, 0.35); border-color: rgba(255, 75, 110, 0.7); }
+      50% { box-shadow: 0 0 25px rgba(255, 75, 110, 0.65); border-color: rgba(255, 75, 110, 1); }
+    }
+    .active-sos-card {
+      animation: alertGlow 2s infinite ease-in-out;
+    }
+
+    .custom-map-pin {
+      background: transparent;
+      border: none;
+    }
+  </style>
+</head>
+<body class="bg-safeher-bg text-safeher-text min-h-screen flex flex-col antialiased select-none">
+
+  <!-- =============================================================== -->
+  <!-- 1. LOGIN OVERLAY (Soft Pale Pink & Rose Theme)                  -->
+  <!-- =============================================================== -->
+  <div id="loginOverlay" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div class="bg-white border border-safeher-outline rounded-3xl max-w-md w-full p-8 shadow-2xl relative overflow-hidden">
+      
+      <!-- Decorative Background Blooms -->
+      <div class="absolute -top-16 -right-16 w-44 h-44 bg-safeher-primaryLight/70 rounded-full blur-3xl pointer-events-none"></div>
+      <div class="absolute -bottom-16 -left-16 w-44 h-44 bg-safeher-tertiaryLight/80 rounded-full blur-3xl pointer-events-none"></div>
+
+      <div class="flex items-center gap-3.5 mb-6 relative">
+        <div class="w-12 h-12 rounded-2xl bg-safeher-primaryLight border border-safeher-primary/30 flex items-center justify-center text-safeher-primary shadow-sm">
+          <i data-lucide="shield-alert" class="w-7 h-7"></i>
+        </div>
+        <div>
+          <h1 class="text-xl font-extrabold text-safeher-text tracking-tight">SafeHer Security Room</h1>
+          <p class="text-xs text-safeher-textMuted font-medium">Control Center & Incident Dispatch</p>
+        </div>
+      </div>
+
+      <div id="loginError" class="hidden mb-4 p-3 bg-red-50 border border-red-200 rounded-2xl text-xs text-red-600 font-medium"></div>
+
+      <form id="loginForm" class="space-y-4 relative">
+        <div>
+          <label class="block text-xs font-bold text-safeher-text uppercase tracking-wider mb-1.5">Admin Phone or Email</label>
+          <div class="relative">
+            <i data-lucide="user" class="w-4 h-4 text-safeher-textMuted absolute left-3.5 top-3.5"></i>
+            <input id="loginIdentifier" type="text" placeholder="e.g. 9876543210 or admin@safeher.app" required
+              class="w-full bg-safeher-bg border border-safeher-outline rounded-xl pl-10 pr-4 py-2.5 text-sm text-safeher-text focus:outline-none focus:border-safeher-primary focus:ring-2 focus:ring-safeher-primary/20 placeholder-safeher-textMuted/60 transition">
+          </div>
+          <p class="text-[11px] text-safeher-textMuted mt-1">Accepts registered 10-digit mobile number or admin email.</p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-safeher-text uppercase tracking-wider mb-1.5">Password</label>
+          <div class="relative">
+            <i data-lucide="lock" class="w-4 h-4 text-safeher-textMuted absolute left-3.5 top-3.5"></i>
+            <input id="loginPassword" type="password" placeholder="••••••••" required
+              class="w-full bg-safeher-bg border border-safeher-outline rounded-xl pl-10 pr-4 py-2.5 text-sm text-safeher-text focus:outline-none focus:border-safeher-primary focus:ring-2 focus:ring-safeher-primary/20 placeholder-safeher-textMuted/60 transition">
+          </div>
+        </div>
+
+        <button id="loginBtn" type="submit"
+          class="w-full bg-safeher-primary hover:bg-safeher-primaryHover active:scale-[0.99] text-white font-bold py-3.5 px-4 rounded-xl text-sm transition shadow-lg shadow-safeher-primary/25 flex items-center justify-center gap-2">
+          <span>Sign In to Control Center</span>
+          <i data-lucide="arrow-right" class="w-4 h-4"></i>
+        </button>
+      </form>
+
+      <div class="mt-6 pt-4 border-t border-safeher-outline/40 text-center relative">
+        <p class="text-xs text-safeher-textMuted">
+          Authorized personnel only. Role <code class="text-safeher-secondary font-semibold font-mono bg-safeher-surfaceVar px-1.5 py-0.5 rounded">security_room_admin</code> verified via Firestore.
+        </p>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- =============================================================== -->
+  <!-- 2. MAIN HEADER (Matches Mobile TopAppBar errorContainer/theme)   -->
+  <!-- =============================================================== -->
+  <header class="bg-[#FFE5EB] border-b border-[#F9C3CD] px-6 py-3 flex items-center justify-between z-10 shadow-sm">
+    <div class="flex items-center gap-3.5">
+      <div class="w-10 h-10 rounded-2xl bg-white border border-safeher-primary/30 flex items-center justify-center text-safeher-primary shadow-sm">
+        <i data-lucide="shield" class="w-6 h-6"></i>
+      </div>
+      <div>
+        <div class="flex items-center gap-2.5">
+          <h1 class="text-base font-extrabold tracking-tight text-safeher-secondary">Security Room - Control Center</h1>
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white text-safeher-primary border border-safeher-primary/30 shadow-xs">
+            <span class="w-1.5 h-1.5 rounded-full bg-safeher-primary animate-pulse"></span>
+            LIVE
+          </span>
+        </div>
+        <p class="text-[11px] text-safeher-textMuted font-medium" id="liveClock">Loading time...</p>
+      </div>
+    </div>
+
+    <!-- Center Metric Chips -->
+    <div class="hidden md:flex items-center gap-4 bg-white shadow-xs px-4 py-1.5 rounded-2xl border border-safeher-outline/50 shadow-xs text-xs font-semibold">
+      <div class="flex items-center gap-1.5">
+        <span class="w-2.5 h-2.5 rounded-full bg-safeher-primary animate-ping"></span>
+        <span class="text-safeher-textMuted">Active SOS:</span>
+        <span class="font-bold text-safeher-primary text-sm" id="statActiveCount">0</span>
+      </div>
+      <div class="w-px h-3.5 bg-safeher-outline/60"></div>
+      <div class="flex items-center gap-1.5">
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+        <span class="text-safeher-textMuted">Acknowledged:</span>
+        <span class="font-bold text-amber-600 text-sm" id="statAckCount">0</span>
+      </div>
+      <div class="w-px h-3.5 bg-safeher-outline/60"></div>
+      <div class="flex items-center gap-1.5">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+        <span class="text-safeher-textMuted">Resolved:</span>
+        <span class="font-bold text-emerald-600 text-sm" id="statResolvedCount">0</span>
+      </div>
+    </div>
+
+    <!-- Right Controls & User Profile -->
+    <div class="flex items-center gap-2.5">
+      <!-- Audio Toggle -->
+      <button id="toggleAudioBtn" title="Toggle audio alert alarms" class="p-2 rounded-xl bg-white hover:bg-safeher-surfaceVar border border-safeher-outline/60 text-safeher-secondary transition shadow-xs">
+        <i data-lucide="volume-2" id="audioIcon" class="w-4 h-4 text-safeher-primary"></i>
+      </button>
+
+      <!-- Desktop Notifications Button -->
+      <button id="enableNotifBtn" title="Enable browser push notifications" class="p-2 rounded-xl bg-white hover:bg-safeher-surfaceVar border border-safeher-outline/60 text-safeher-secondary transition shadow-xs">
+        <i data-lucide="bell" class="w-4 h-4"></i>
+      </button>
+
+      <div class="w-px h-6 bg-safeher-outline/60 hidden sm:block mx-1"></div>
+
+      <!-- Current Admin Profile -->
+      <div class="flex items-center gap-2 pl-1">
+        <div class="w-8 h-8 rounded-full bg-safeher-primary text-white font-bold text-xs flex items-center justify-center shadow-xs uppercase" id="adminAvatar">
+          A
+        </div>
+        <div class="hidden sm:block text-left">
+          <p class="text-xs font-bold text-safeher-secondary truncate max-w-[110px]" id="adminName">Admin</p>
+          <p class="text-[10px] text-safeher-primary font-semibold uppercase tracking-wider">Sec Room</p>
+        </div>
+        <button id="signOutBtn" title="Sign Out" class="ml-1 p-1.5 text-safeher-textMuted hover:text-red-600 transition">
+          <i data-lucide="log-out" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Offline Banner -->
+  <div id="offlineBanner" class="hidden bg-amber-100 border-b border-amber-200 px-6 py-2 text-xs text-amber-800 font-medium flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <i data-lucide="wifi-off" class="w-4 h-4 text-amber-600"></i>
+      <span><strong>Offline Mode:</strong> Showing cached alert data from local storage.</span>
+    </div>
+    <button onclick="window.location.reload()" class="underline font-bold hover:text-amber-900">Refresh</button>
+  </div>
+
+  <!-- Main Body Grid: Left Feed, Right Map -->
+  <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden bg-safeher-bg">
+    
+    <!-- LEFT COLUMN: Filters, Search, and Live Alert Feed -->
+    <section class="lg:col-span-5 xl:col-span-4 bg-safeher-bg border-r border-safeher-outline/60 flex flex-col h-[calc(100vh-61px)] overflow-hidden">
+      
+      <!-- Subheader & Filter Controls (Styled as PalePinkSurfaceVariant) -->
+      <div class="p-3.5 border-b border-safeher-outline/60 space-y-2.5 bg-safeher-surfaceVar/60">
+        
+        <!-- Search Input -->
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-safeher-textMuted absolute left-3 top-3"></i>
+          <input id="searchInput" type="text" placeholder="Search by name, phone, or alert ID..."
+            class="w-full bg-white border border-safeher-outline/80 rounded-xl pl-9 pr-3 py-2 text-xs text-safeher-text placeholder-safeher-textMuted/70 focus:outline-none focus:border-safeher-primary focus:ring-1 focus:ring-safeher-primary/30 transition shadow-xs">
+        </div>
+
+        <!-- Filter Chips: Active & Ack | Active | Acknowledged | Resolved | All -->
+        <div class="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+          <button data-filter="active_and_ack" class="filter-chip px-3 py-1.5 rounded-xl font-bold transition bg-safeher-primary text-white shadow-sm shadow-safeher-primary/20">
+            Active & Ack
+          </button>
+          <button data-filter="active" class="filter-chip px-3 py-1.5 rounded-xl font-medium transition bg-white hover:bg-safeher-surfaceVar text-safeher-text border border-safeher-outline/70">
+            Active
+          </button>
+          <button data-filter="acknowledged" class="filter-chip px-3 py-1.5 rounded-xl font-medium transition bg-white hover:bg-safeher-surfaceVar text-safeher-text border border-safeher-outline/70">
+            Ack
+          </button>
+          <button data-filter="resolved" class="filter-chip px-3 py-1.5 rounded-xl font-medium transition bg-white hover:bg-safeher-surfaceVar text-safeher-text border border-safeher-outline/70">
+            Resolved
+          </button>
+          <button data-filter="all" class="filter-chip px-3 py-1.5 rounded-xl font-medium transition bg-white hover:bg-safeher-surfaceVar text-safeher-text border border-safeher-outline/70">
+            All
+          </button>
+        </div>
+
+        <!-- Summary text -->
+        <div class="flex items-center justify-between text-[11px] text-safeher-textMuted px-1">
+          <span id="alertsSummaryText" class="font-semibold text-safeher-text">Showing 0 alerts</span>
+          <span class="text-safeher-textMuted">Unacknowledged first</span>
+        </div>
+      </div>
+
+      <!-- Scrollable Alerts Feed -->
+      <div id="alertsContainer" class="flex-1 overflow-y-auto p-3.5 space-y-3">
+        <!-- Alert cards injected here via JS -->
+        <div id="emptyFeedState" class="h-64 flex flex-col items-center justify-center text-center p-6 text-safeher-textMuted">
+          <div class="w-14 h-14 rounded-full bg-safeher-primaryLight flex items-center justify-center text-safeher-primary mb-3">
+            <i data-lucide="shield-check" class="w-7 h-7"></i>
+          </div>
+          <p class="font-bold text-safeher-text text-sm">Security Room All Clear</p>
+          <p class="text-xs text-safeher-textMuted max-w-xs mt-1">No emergency SOS alerts found for current filter.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: Interactive Soft Light Map (Leaflet.js + CartoDB Positron) -->
+    <section class="lg:col-span-7 xl:col-span-8 relative h-[calc(100vh-61px)] flex flex-col bg-white">
+      
+      <!-- Leaflet Map Container -->
+      <div id="socMap" class="w-full h-full bg-[#f8f9fa]"></div>
+
+      <!-- Floating Map Header Indicator -->
+      <div class="absolute top-4 left-4 z-[400] bg-white/95 shadow-lg border border-safeher-outline/70 rounded-2xl px-4 py-2.5 shadow-md flex items-center gap-3.5 text-xs">
+        <div class="flex items-center gap-2">
+          <i data-lucide="map-pin" class="w-4 h-4 text-safeher-primary"></i>
+          <span class="font-bold text-safeher-text" id="mapPinCountText">0 Active Pins</span>
+        </div>
+        <div class="w-px h-3.5 bg-safeher-outline/60"></div>
+        <div class="flex items-center gap-3 text-safeher-textMuted font-medium">
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-safeher-primary"></span> Active</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span> Ack</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> Resolved</span>
+        </div>
+      </div>
+
+      <!-- Floating Map Recenter & Chennai Controls -->
+      <div class="absolute bottom-6 right-6 z-[400] flex flex-col gap-2">
+        <button id="recenterBtn" title="Auto-fit all pins"
+          class="bg-white hover:bg-safeher-surfaceVar active:scale-95 text-safeher-text px-3.5 py-2.5 rounded-2xl border border-safeher-outline shadow-lg transition flex items-center gap-2 text-xs font-bold">
+          <i data-lucide="crosshair" class="w-4 h-4 text-safeher-primary"></i>
+          <span>Recenter Pins</span>
+        </button>
+
+        <button id="focusChennaiBtn" title="Reset to Chennai Central"
+          class="bg-white hover:bg-safeher-surfaceVar text-safeher-textMuted px-3 py-2 rounded-2xl border border-safeher-outline shadow-md transition flex items-center justify-center text-xs font-semibold">
+          <span>Chennai Center</span>
+        </button>
+      </div>
+
+    </section>
+
+  </main>
+
+
+  <!-- =============================================================== -->
+  <!-- 3. MODAL: INCIDENT DOSSIER / DETAILS                            -->
+  <!-- =============================================================== -->
+  <div id="detailModal" class="hidden fixed inset-0 z-[99999] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4" onclick="if(event.target === this) closeDetailModal()">
+    <div class="bg-white border border-safeher-outline rounded-3xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl relative overflow-hidden">
+      
+      <div class="flex items-start justify-between pb-3.5 border-b border-safeher-outline/40 shrink-0">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <h2 class="text-lg font-extrabold text-safeher-secondary">Emergency Alert Detail</h2>
+            <span id="detailStatusBadge"></span>
+          </div>
+          <p class="text-xs text-safeher-textMuted font-mono mt-0.5" id="detailAlertId">ID: --</p>
+        </div>
+        <button onclick="closeDetailModal()" class="text-safeher-textMuted hover:text-safeher-text p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="space-y-3.5 py-4 text-xs overflow-y-auto flex-1 pr-1">
+        <div class="grid grid-cols-2 gap-3 bg-safeher-bg p-3.5 rounded-2xl border border-safeher-outline/60">
+          <div>
+            <span class="text-safeher-textMuted block uppercase font-bold text-[10px]">User Name</span>
+            <span class="font-bold text-sm text-safeher-text block mt-0.5" id="detailUserName">--</span>
+          </div>
+          <div>
+            <span class="text-safeher-textMuted block uppercase font-bold text-[10px]">Phone</span>
+            <div class="flex items-center gap-2 mt-0.5">
+              <span class="font-bold text-sm text-safeher-primary" id="detailUserPhone">--</span>
+              <a id="detailPhoneCallBtn" href="#" class="p-1 rounded-lg bg-safeher-primaryLight text-safeher-primary hover:bg-safeher-primary hover:text-white transition">
+                <i data-lucide="phone-call" class="w-3.5 h-3.5"></i>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-safeher-surfaceVar/50 p-3 rounded-2xl border border-safeher-outline/60">
+            <span class="text-safeher-textMuted block text-[10px] uppercase font-bold">Triggered At</span>
+            <span class="text-safeher-text font-bold block mt-1" id="detailTriggeredTime">--</span>
+            <span class="text-safeher-textMuted text-[10px]" id="detailRelativeTime">--</span>
+            <span class="text-safeher-primary font-bold text-[10px] block mt-1 hidden" id="detailResponseTime"></span>
+          </div>
+          <div class="bg-safeher-surfaceVar/50 p-3 rounded-2xl border border-safeher-outline/60">
+            <span class="text-safeher-textMuted block text-[10px] uppercase font-bold">Location</span>
+            <div class="flex items-center justify-between mt-1">
+              <span class="text-safeher-text font-mono font-bold" id="detailCoords">--</span>
+              <button type="button" onclick="copyDetailCoords()" class="p-1 hover:bg-safeher-surfaceVar rounded text-safeher-textMuted hover:text-safeher-primary" title="Copy coordinates">
+                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+            <div class="flex items-center gap-3 mt-1.5 text-[10px]">
+              <a id="detailGoogleMapsLink" href="#" target="_blank" class="text-safeher-primary font-bold hover:underline inline-flex items-center gap-1">
+                <span>Google Maps</span>
+                <i data-lucide="external-link" class="w-2.5 h-2.5"></i>
+              </a>
+              <a id="detailDirectionsLink" href="#" target="_blank" class="text-safeher-secondary font-bold hover:underline inline-flex items-center gap-1">
+                <span>Navigate</span>
+                <i data-lucide="navigation" class="w-2.5 h-2.5"></i>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Acknowledged info -->
+        <div id="detailAckSection" class="hidden bg-amber-50 p-3 rounded-2xl border border-amber-200 text-[11px] text-amber-800 space-y-0.5">
+          <div><strong>Acknowledged by:</strong> <span id="detailAckInfo">--</span></div>
+          <div id="detailAckTimeRow" class="text-[10px] text-amber-700"></div>
+        </div>
+
+        <!-- Resolved info & Resolution details -->
+        <div id="detailResolvedSection" class="hidden bg-emerald-50 p-3 rounded-2xl border border-emerald-200 text-[11px] text-emerald-800 space-y-1">
+          <div><strong>Resolved:</strong> <span id="detailResolvedTime">--</span></div>
+          <div><strong>Resolved by:</strong> <span id="detailResolvedByInfo">--</span></div>
+          <div><strong>Resolution Notes:</strong> <span id="detailResolutionNotes">--</span></div>
+        </div>
+
+        <!-- Emergency Contacts Section -->
+        <div class="bg-safeher-bg p-3.5 rounded-2xl border border-safeher-outline/60 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-safeher-secondary block uppercase font-bold text-[10px] tracking-wider">User's Emergency Contacts</span>
+            <span class="text-[10px] text-safeher-textMuted" id="detailContactsCount">Loading...</span>
+          </div>
+          <div id="detailEmergencyContactsList" class="space-y-1.5 max-h-36 overflow-y-auto">
+            <p class="text-[11px] text-safeher-textMuted italic">Fetching registered contacts...</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="pt-3.5 border-t border-safeher-outline/40 flex items-center justify-end gap-2.5 shrink-0" id="detailActions">
+        <!-- Buttons injected dynamically -->
+      </div>
+    </div>
+  </div>
+
+
+  <!-- =============================================================== -->
+  <!-- 4. MODAL: RESOLVE INCIDENT NOTES                                -->
+  <!-- =============================================================== -->
+  <div id="resolveModal" class="hidden fixed inset-0 z-[99999] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4" onclick="if(event.target === this) closeResolveModal()">
+    <div class="bg-white border border-safeher-outline rounded-3xl max-w-md w-full p-6 shadow-2xl relative">
+      <div class="flex items-center gap-2.5 text-emerald-600 mb-2">
+        <i data-lucide="check-circle-2" class="w-6 h-6"></i>
+        <h3 class="text-base font-extrabold text-safeher-secondary">Resolve Emergency Alert</h3>
+      </div>
+      <p class="text-xs text-safeher-textMuted mb-4">
+        Enter resolution notes before resolving this incident.
+      </p>
+
+      <form id="resolveForm" class="space-y-4">
+        <input type="hidden" id="resolveAlertId">
+        <div>
+          <label class="block text-xs font-bold text-safeher-text uppercase tracking-wider mb-1.5">Resolution Notes</label>
+          <textarea id="resolveNotes" rows="3" required
+            class="w-full bg-safeher-bg border border-safeher-outline rounded-2xl p-3 text-xs text-safeher-text placeholder-safeher-textMuted/70 focus:outline-none focus:border-safeher-primary focus:ring-1 focus:ring-safeher-primary/30"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button type="button" onclick="closeResolveModal()" class="px-4 py-2 rounded-xl text-xs font-semibold text-safeher-textMuted hover:text-safeher-text transition">
+            Cancel
+          </button>
+          <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs transition shadow-md shadow-emerald-600/20">
+            Confirm Resolution
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- App Script -->
+  <script src="app.js"></script>
+</body>
+</html>

@@ -10,12 +10,18 @@ data class SosAlert(
     val timestamp: Long = System.currentTimeMillis(),
     val status: String = STATUS_ACTIVE,
     val acknowledgedBy: String? = null,
+    val acknowledgedByName: String? = null,
     val acknowledgedAt: Long? = null,
-    val resolvedAt: Long? = null
+    val resolvedAt: Long? = null,
+    val resolvedBy: String? = null,
+    val resolution: String? = null,
+    val resolutionNote: String? = null
 ) {
     companion object {
         const val STATUS_ACTIVE = "active"
         const val STATUS_ACKNOWLEDGED = "acknowledged"
         const val STATUS_RESOLVED = "resolved"
+        const val RESOLUTION_RESOLVED = "resolved"
+        const val RESOLUTION_FALSE_ALARM = "false_alarm"
     }
 }

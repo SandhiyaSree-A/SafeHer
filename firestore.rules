@@ -7,8 +7,23 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read: if true;
-      allow write: if request.auth != null && (request.auth.uid == userId || isAdmin());
+      // Owner or security room admin may read user profile
+      allow read: if request.auth != null && (request.auth.uid == userId || isAdmin());
+
+      // Create: allowed only if authenticated user creates their own doc and sets role to "user"
+      allow create: if request.auth != null &&
+        request.auth.uid == userId &&
+        request.resource.data.role == "user";
+
+      // Update: owner may update doc only if role is unchanged;
+      // isAdmin() may update non-role fields (role must remain unchanged).
+      // Clients can never change role.
+      allow update: if request.auth != null && (
+        (request.auth.uid == userId || isAdmin()) &&
+        request.resource.data.role == resource.data.role
+      );
+
+      allow delete: if false;
 
       match /emergency_contacts/{contactId} {
         allow read, write: if request.auth != null && (request.auth.uid == userId || isAdmin());
@@ -22,11 +37,36 @@ service cloud.firestore {
       // Regular user reads own alert; Admin reads all alerts
       allow read: if request.auth != null && (resource.data.userId == request.auth.uid || isAdmin());
 
-      // Regular user can resolve own alert; Admin can acknowledge or resolve any alert
+      // Update state machine and immutability checks
       allow update: if request.auth != null && (
-        (resource.data.userId == request.auth.uid && request.resource.data.status == "resolved") ||
-        isAdmin()
+        // Owner update: only ['status','resolvedAt'] and only status -> "resolved"
+        (
+          resource.data.userId == request.auth.uid &&
+          request.resource.data.status == "resolved" &&
+          (resource.data.status == "active" || resource.data.status == "acknowledged") &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolvedAt']) &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.timestamp == resource.data.timestamp
+        ) ||
+        // Admin update: legal transitions only, affectedKeys restricted, immutable fields preserved
+        (
+          isAdmin() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'acknowledgedBy', 'acknowledgedByName', 'acknowledgedAt',
+            'resolvedAt', 'resolvedBy', 'resolution', 'resolutionNote'
+          ]) &&
+          (
+            (resource.data.status == "active" && request.resource.data.status == "acknowledged") ||
+            ((resource.data.status == "active" || resource.data.status == "acknowledged") && request.resource.data.status == "resolved")
+          ) &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.timestamp == resource.data.timestamp &&
+          request.resource.data.userName == resource.data.userName &&
+          request.resource.data.userPhone == resource.data.userPhone
+        )
       );
+
+      allow delete: if false;
     }
 
     match /journeys/{journeyId} {
@@ -38,14 +78,13 @@ service cloud.firestore {
     }
 
     // sos_hotspots: privacy-safe aggregates written only by Admin SDK / Cloud Function.
-    // Any signed-in user may read (needed by the backend scoring service).
-    // Clients may NOT write – the Cloud Function trigger handles all writes.
+    // Read restricted to isAdmin() (Admin SDK ignores rules).
+    // Admin may toggle isFalseAlarm only.
     match /sos_hotspots/{cellId} {
-      allow read:  if request.auth != null;
-      allow write: if false;  // server-only via Admin SDK
-
-      // Admin can flag a cell as isFalseAlarm
-      allow update: if isAdmin();
+      allow read: if isAdmin();
+      allow update: if isAdmin() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isFalseAlarm']);
+      allow create, delete: if false;
     }
 
     // safest_routes: store routes ranked or confirmed as safe by users upon arrival

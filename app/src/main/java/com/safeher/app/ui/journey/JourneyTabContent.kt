@@ -769,7 +769,8 @@ fun RouteCardItem(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "${route.distance} • ${route.duration}",
@@ -777,68 +778,171 @@ fun RouteCardItem(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Text(
-                    text = "💡 Light: ${ "%.1f".format(lightScoreOutOf30) }/30",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.outline
-                )
+                if (route.isNightMode) {
+                    Surface(
+                        color = Color(0xFF673AB7).copy(alpha = 0.15f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = "🌙 Night Shield Active",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF5E35B1),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "💡 Light: ${ "%.1f".format(lightScoreOutOf30) }/30",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // Real-time Density Breakdown Meter
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("💡 Light: ${ "%.1f".format(lightScoreOutOf30) }/30", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        Text("👥 Human: ${ "%.1f".format(humanScoreOutOf20) }/20", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        Text("🏪 Activity: ${ "%.1f".format(activityScoreOutOf15) }/15", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("🚗 Traffic: ${ "%.1f".format(trafficScoreOutOf15) }/15", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        Text("🚶 Pedestrian: ${ "%.1f".format(pedestrianScoreOutOf20) }/20", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        Text("🔍 Confidence: ${ "%.1f".format(displayConfidence) }%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                    }
-                    // SOS Hotspot row
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (sosScoreOutOf15 != null) {
+            if (route.isNightMode) {
+                // 11-Factor Night Safety Breakdown
+                Surface(
+                    color = Color(0xFF311B92).copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF673AB7).copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(7.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = "🚨 SOS Safety: ${ "%.1f".format(sosScoreOutOf15) }/15",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (sosScoreOutOf15 < 8.0) Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurface
+                                "🌙 Night Safety Engine (11 Factors)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF4527A0)
                             )
-                        } else {
                             Text(
-                                text = "🚨 SOS Safety: N/A",
+                                "Confidence: ${ "%.0f".format(displayConfidence) }%",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.outline
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Text(
-                            text = "SOS hotspots on route: ${route.sosHotspotCount}",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (route.sosHotspotCount > 0) Color(0xFFD32F2F) else MaterialTheme.colorScheme.outline
-                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("🏪 Safe Harbors: ${route.safeHarborScore.toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("👮 Police/AWPS: ${route.policeScore.toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("📹 CCTV: ${route.cctvScore.toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("💡 Streetlights: ${route.streetlightScore.toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("🚶 Sidewalks: ${route.footpathScore.toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("📶 Cellular: ${route.cellularCoverageScore.toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("🛑 Accident Safety: ${route.accidentBlackspotScore.toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("🏢 Help Centers: ${route.emergencyHelpCenterScore.toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("🛣️ Road Surface: ${route.roadConditionScore.toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                // Blackspot alerts if any
+                if (route.blackspotAlerts.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        color = Color(0xFFD32F2F).copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            route.blackspotAlerts.forEach { alert ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = Color(0xFFD32F2F),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = alert,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFD32F2F)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Real-time Density Breakdown Meter
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("💡 Light: ${ "%.1f".format(lightScoreOutOf30) }/30", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("👥 Human: ${ "%.1f".format(humanScoreOutOf20) }/20", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("🏪 Activity: ${ "%.1f".format(activityScoreOutOf15) }/15", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("🚗 Traffic: ${ "%.1f".format(trafficScoreOutOf15) }/15", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("🚶 Pedestrian: ${ "%.1f".format(pedestrianScoreOutOf20) }/20", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text("🔍 Confidence: ${ "%.1f".format(displayConfidence) }%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        }
+                        // SOS Hotspot row
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (sosScoreOutOf15 != null) {
+                                Text(
+                                    text = "🚨 SOS Safety: ${ "%.1f".format(sosScoreOutOf15) }/15",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (sosScoreOutOf15 < 8.0) Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurface
+                                )
+                            } else {
+                                Text(
+                                    text = "🚨 SOS Safety: N/A",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                            Text(
+                                text = "SOS hotspots on route: ${route.sosHotspotCount}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (route.sosHotspotCount > 0) Color(0xFFD32F2F) else MaterialTheme.colorScheme.outline
+                            )
+                        }
                     }
                 }
             }

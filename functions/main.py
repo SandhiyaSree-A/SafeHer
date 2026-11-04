@@ -18,9 +18,12 @@ import os
 import joblib
 import urllib.request
 import time as _time
+import hashlib
 import pandas as pd
 from flask import Flask, request, jsonify
+from firebase_functions import firestore_fn, https_fn
 from feature_calculator import build_feature_dataframe
+
 
 # ---------------------------------------------------------------------------
 # Mandatory ethical disclaimer
@@ -64,6 +67,15 @@ _CELL_SIZE_DEG = 0.0014   # ≈ 150 m per cell side
 # Anti-abuse: same user + same cell within 24 h counts once
 _DEDUP_WINDOW_MS = 24 * 60 * 60 * 1000   # 24 hours in milliseconds
 
+# Salt for hashing user IDs for privacy-safe storage
+HOTSPOT_SALT = os.environ.get("HOTSPOT_SALT", "safeher_hotspot_privacy_salt_2026")
+
+
+def _hash_uid(uid: str) -> str:
+    """Generates a salted SHA-256 hash of the UID to preserve user privacy."""
+    return hashlib.sha256((HOTSPOT_SALT + uid).encode("utf-8")).hexdigest()[:24]
+
+
 # A cell only becomes a hotspot if these thresholds are met
 MIN_ALERT_COUNT  = 3
 MIN_UNIQUE_USERS = 2
@@ -103,17 +115,17 @@ def _ninety_days_ago_ms() -> int:
 # Triggered by a Firestore onCreate on sos_alerts/{alertId}.
 # Deployed with: firebase deploy --only functions:aggregate_sos_hotspot
 # ---------------------------------------------------------------------------
-def aggregate_sos_hotspot(event, context):
+@firestore_fn.on_document_created(document="sos_alerts/{alertId}")
+def aggregate_sos_hotspot(event: firestore_fn.Event[firestore_fn.DocumentSnapshot]) -> None:
     """
-    Firestore onCreate trigger.
+    Firestore onCreate trigger on sos_alerts/{alertId}.
     Reads the new sos_alert document and updates the corresponding
     sos_hotspots/{cellId} aggregate document.
 
-    Privacy guarantees
-    ──────────────────
-    • No userId, userName, or userPhone written to sos_hotspots.
-    • Same user + same cell within 24 h counts as ONE alert (anti-spam).
-    • isFalseAlarm field can be set by admin; scoring service skips those cells.
+    Privacy guarantees:
+    • Salted SHA-256 user hashes stored in _userHashes (raw UIDs never stored).
+    • Anti-abuse: same user + same cell within 24h counts as ONE alert.
+    • isFalseAlarm can be toggled by security room admin.
     """
     from firebase_admin import firestore as _fs
     import firebase_admin
@@ -123,37 +135,46 @@ def aggregate_sos_hotspot(event, context):
 
     db = _fs.client()
 
-    # ── 1. Extract alert data from the event ──────────────────────────────
-    new_value = event.get("value", {})
-    fields    = new_value.get("fields", {})
+    # Extract alert data from the trigger event (supports both v2 event.data and v1 event dict)
+    snapshot = getattr(event, "data", None)
+    if snapshot is not None and hasattr(snapshot, "to_dict"):
+        data = snapshot.to_dict() or {}
+        status = data.get("status", "")
+        if status == "false_alarm":
+            return
+        user_id = data.get("userId", "")
+        loc = data.get("location") or {}
+        lat = float(loc.get("lat") or data.get("lat") or 0.0)
+        lng = float(loc.get("lng") or data.get("lng") or 0.0)
+        ts_ms = int(data.get("timestamp") or _time.time() * 1000)
+    else:
+        new_value = event.get("value", {}) if isinstance(event, dict) else {}
+        fields = new_value.get("fields", {})
 
-    # Resolve Firestore value types
-    def _str(f, key):
-        return f.get(key, {}).get("stringValue", "")
+        def _str(f, key): return f.get(key, {}).get("stringValue", "")
+        def _num(f, key):
+            v = f.get(key, {})
+            return float(v.get("doubleValue", v.get("integerValue", 0)))
 
-    def _num(f, key):
-        v = f.get(key, {})
-        return float(v.get("doubleValue", v.get("integerValue", 0)))
+        status = _str(fields, "status")
+        if status == "false_alarm":
+            return
 
-    status = _str(fields, "status")
-    if status == "false_alarm":
-        return   # ignore from the start
-
-    user_id = _str(fields, "userId")
-    loc     = fields.get("location", {}).get("mapValue", {}).get("fields", {})
-    lat     = _num(loc, "lat")
-    lng     = _num(loc, "lng")
-    ts_ms   = int(_num(fields, "timestamp"))
+        user_id = _str(fields, "userId")
+        loc = fields.get("location", {}).get("mapValue", {}).get("fields", {})
+        lat = _num(loc, "lat")
+        lng = _num(loc, "lng")
+        ts_ms = int(_num(fields, "timestamp") or _time.time() * 1000)
 
     if not user_id or (lat == 0.0 and lng == 0.0):
-        return   # malformed alert
+        return
 
-    # ── 2. Determine grid cell ────────────────────────────────────────────
+    user_hash = _hash_uid(user_id)
     cid = _cell_id(lat, lng)
     cell_lat, cell_lng = _cell_center(cid)
     hotspot_ref = db.collection("sos_hotspots").document(cid)
 
-    # ── 3. Anti-abuse dedup: same user + same cell within 24 h ───────────
+    # Anti-abuse: same user + same cell within 24 h counts once
     cutoff_ms = ts_ms - _DEDUP_WINDOW_MS
     recent_alerts = (
         db.collection("sos_alerts")
@@ -166,46 +187,44 @@ def aggregate_sos_hotspot(event, context):
         d = doc.to_dict()
         existing_loc = d.get("location", {})
         if _cell_id(existing_loc.get("lat", 0), existing_loc.get("lng", 0)) == cid:
-            # This user already has a counted alert in this cell within 24 h → skip
             return
 
-    # ── 4. Update hotspot aggregate in a transaction ──────────────────────
+    # Update hotspot aggregate in transaction with privacy-safe user hashes
     is_night = _is_night_utc(ts_ms)
     ninety_ago = _ninety_days_ago_ms()
-    is_recent  = ts_ms >= ninety_ago
+    is_recent = ts_ms >= ninety_ago
 
     @db.transaction
     def _update(transaction, ref):
         snap = ref.get(transaction=transaction)
         if snap.exists:
             existing = snap.to_dict()
-            # Count unique users (we store a set as a sub-collection, but for
-            # simplicity we track via uniqueUserIds list field and count).
-            known_users = set(existing.get("_userIds", []))
-            known_users.add(user_id)
-            new_alert_count  = existing.get("alertCount", 0) + 1
+            # Store salted SHA-256 hashes instead of raw UIDs for user privacy
+            known_users = set(existing.get("_userHashes", existing.get("_userIds", [])))
+            known_users.add(user_hash)
+            new_alert_count = existing.get("alertCount", 0) + 1
             new_unique_users = len(known_users)
-            new_night_count  = existing.get("nightCount", 0) + (1 if is_night else 0)
-            new_recent       = existing.get("recentCount_90d", 0) + (1 if is_recent else 0)
+            new_night_count = existing.get("nightCount", 0) + (1 if is_night else 0)
+            new_recent = existing.get("recentCount_90d", 0) + (1 if is_recent else 0)
             transaction.update(ref, {
-                "alertCount":      new_alert_count,
+                "alertCount": new_alert_count,
                 "uniqueUserCount": new_unique_users,
-                "nightCount":      new_night_count,
+                "nightCount": new_night_count,
                 "recentCount_90d": new_recent,
-                "lastAlertAt":     max(ts_ms, existing.get("lastAlertAt", 0)),
-                "_userIds":        list(known_users),
+                "lastAlertAt": max(ts_ms, existing.get("lastAlertAt", 0)),
+                "_userHashes": list(known_users),
             })
         else:
             transaction.set(ref, {
-                "centerLat":       cell_lat,
-                "centerLng":       cell_lng,
-                "alertCount":      1,
+                "centerLat": cell_lat,
+                "centerLng": cell_lng,
+                "alertCount": 1,
                 "uniqueUserCount": 1,
-                "nightCount":      1 if is_night else 0,
+                "nightCount": 1 if is_night else 0,
                 "recentCount_90d": 1 if is_recent else 0,
-                "lastAlertAt":     ts_ms,
-                "isFalseAlarm":    False,
-                "_userIds":        [user_id],
+                "lastAlertAt": ts_ms,
+                "isFalseAlarm": False,
+                "_userHashes": [user_hash],
             })
 
     _update(hotspot_ref)
@@ -358,3 +377,7 @@ if __name__ == '__main__':
     print("Starting SafeHer scoreRoute Backend Server on port 5000...")
     load_model()
     app.run(host='0.0.0.0', port=5000, debug=True)
+
+
+# Export HTTP Cloud Function
+score_route = https_fn.on_request(app)

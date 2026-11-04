@@ -8,6 +8,7 @@ import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import com.safeher.app.data.model.User
 import java.util.concurrent.TimeUnit
 import com.google.firebase.auth.EmailAuthProvider
@@ -57,53 +58,53 @@ class AuthRepository(
      * Creates account with synthetic email and chosen password after OTP verification.
      */
     fun createAccountWithPassword(
-    name: String,
-    phone: String,
-    password: String,
-    onSuccess: (User) -> Unit,
-    onFailure: (Exception) -> Unit
-) {
-    val firebaseUser = auth.currentUser
-    if (firebaseUser == null) {
-        onFailure(Exception("Phone not verified. Please verify the OTP again."))
-        return
-    }
-    val normalizedPhone = PhoneUtils.normalizeIndian(phone)
-    val emailCredential = EmailAuthProvider.getCredential(
-        generateSyntheticEmail(normalizedPhone), password
-    )
+        name: String,
+        phone: String,
+        password: String,
+        onSuccess: (User) -> Unit,
+        onFailure: (Exception) -> Unit
+    ) {
+        val firebaseUser = auth.currentUser
+        if (firebaseUser == null) {
+            onFailure(Exception("Phone not verified. Please verify the OTP again."))
+            return
+        }
+        val normalizedPhone = PhoneUtils.normalizeIndian(phone)
+        val emailCredential = EmailAuthProvider.getCredential(
+            generateSyntheticEmail(normalizedPhone), password
+        )
 
-    firebaseUser.linkWithCredential(emailCredential)
-        .addOnSuccessListener {
-            val newUser = User(
-                uid = firebaseUser.uid,
-                name = name.trim(),
-                phone = normalizedPhone,
-                role = User.ROLE_USER,
-                createdAt = System.currentTimeMillis()
-            )
-            val userData = mapOf(
-                "uid" to newUser.uid,
-                "name" to newUser.name,
-                "phone" to newUser.phone,
-                "role" to newUser.role,
-                "createdAt" to newUser.createdAt
-            )
-            firestore.collection("users").document(firebaseUser.uid)
-                .set(userData)
-                .addOnSuccessListener { onSuccess(newUser) }
-                .addOnFailureListener(onFailure)
-        }
-        .addOnFailureListener { ex ->
-            auth.signOut()
-            val alreadyExists = ex is FirebaseAuthUserCollisionException ||
-                (ex as? FirebaseAuthException)?.errorCode == "ERROR_PROVIDER_ALREADY_LINKED"
-            onFailure(
-                if (alreadyExists) Exception("An account with this phone number already exists. Please sign in.")
-                else ex
-            )
-        }
-}
+        firebaseUser.linkWithCredential(emailCredential)
+            .addOnSuccessListener {
+                val newUser = User(
+                    uid = firebaseUser.uid,
+                    name = name.trim(),
+                    phone = normalizedPhone,
+                    role = User.ROLE_USER,
+                    createdAt = System.currentTimeMillis()
+                )
+                val userData = mapOf(
+                    "uid" to newUser.uid,
+                    "name" to newUser.name,
+                    "phone" to newUser.phone,
+                    "role" to newUser.role,
+                    "createdAt" to newUser.createdAt
+                )
+                firestore.collection("users").document(firebaseUser.uid)
+                    .set(userData)
+                    .addOnSuccessListener { onSuccess(newUser) }
+                    .addOnFailureListener(onFailure)
+            }
+            .addOnFailureListener { ex ->
+                auth.signOut()
+                val alreadyExists = ex is FirebaseAuthUserCollisionException ||
+                    (ex as? FirebaseAuthException)?.errorCode == "ERROR_PROVIDER_ALREADY_LINKED"
+                onFailure(
+                    if (alreadyExists) Exception("An account with this phone number already exists. Please sign in.")
+                    else ex
+                )
+            }
+    }
 
     /**
      * Looks up users in Firestore by Name.
@@ -131,9 +132,8 @@ class AuthRepository(
     }
 
     /**
-     * Performs password-based login by looking up the name in Firestore,
-     * resolving disambiguation if multiple users share the same name,
-     * and signing in via the synthetic email.
+     * Performs password-based login by name or direct phone number.
+     * Re-reads the role from Firestore server truth before returning.
      */
     fun loginWithNameAndPassword(
         name: String,
@@ -149,6 +149,23 @@ class AuthRepository(
             return
         }
 
+        // Direct phone number login support (e.g. 10 digit Indian number or +91...)
+        val digits = trimmedName.filter { it.isDigit() }
+        if (digits.length >= 10) {
+            val normalizedPhone = PhoneUtils.normalizeIndian(trimmedName)
+            val syntheticEmail = generateSyntheticEmail(normalizedPhone)
+            auth.signInWithEmailAndPassword(syntheticEmail, password)
+                .addOnSuccessListener { authResult ->
+                    val uid = authResult.user?.uid ?: ""
+                    syncUserDocument(uid, normalizedPhone, forceServerFetch = true, onSuccess, onFailure)
+                }
+                .addOnFailureListener {
+                    onFailure(Exception(GENERIC_AUTH_ERROR))
+                }
+            return
+        }
+
+        // Name-based lookup
         lookupUsersByName(
             name = trimmedName,
             onSuccess = { matchingUsers ->
@@ -195,14 +212,14 @@ class AuthRepository(
         auth.signInWithEmailAndPassword(syntheticEmail, password)
             .addOnSuccessListener { authResult ->
                 val uid = authResult.user?.uid ?: user.uid
-                syncUserDocument(uid, user.phone, onSuccess, onFailure)
+                syncUserDocument(uid, user.phone, forceServerFetch = true, onSuccess, onFailure)
             }
             .addOnFailureListener {
                 onFailure(Exception(GENERIC_AUTH_ERROR))
             }
     }
 
-        /**
+    /**
      * Updates the current user's name/phone in Firestore and returns the
      * refreshed User object so the UI can update immediately.
      */
@@ -251,49 +268,69 @@ class AuthRepository(
             .addOnFailureListener(onFailure)
     }
 
+    /**
+     * Reads the user document from Firestore.
+     * When forceServerFetch is true, enforces server truth (not cached state)
+     * before routing, falling back to cache only if network is offline.
+     */
     fun syncUserDocument(
         uid: String,
         phone: String,
+        forceServerFetch: Boolean = true,
         onSuccess: (User) -> Unit,
         onFailure: (Exception) -> Unit
     ) {
         val userDocRef = firestore.collection("users").document(uid)
-        userDocRef.get()
-            .addOnSuccessListener { documentSnapshot ->
-                if (documentSnapshot.exists()) {
-                    val name = documentSnapshot.getString("name") ?: "User"
-                    val userPhone = documentSnapshot.getString("phone") ?: phone
-                    val role = documentSnapshot.getString("role") ?: User.ROLE_USER
-                    val createdAt = documentSnapshot.getLong("createdAt") ?: System.currentTimeMillis()
-                    val user = User(
-                        uid = uid,
-                        name = name,
-                        phone = userPhone,
-                        role = role,
-                        createdAt = createdAt
-                    )
-                    onSuccess(user)
-                } else {
-                    val newUser = User(
-                        uid = uid,
-                        name = "User",
-                        phone = phone,
-                        role = User.ROLE_USER,
-                        createdAt = System.currentTimeMillis()
-                    )
-                    val userData = mapOf(
-                        "uid" to newUser.uid,
-                        "name" to newUser.name,
-                        "phone" to newUser.phone,
-                        "role" to newUser.role,
-                        "createdAt" to newUser.createdAt
-                    )
-                    userDocRef.set(userData)
-                        .addOnSuccessListener { onSuccess(newUser) }
+
+        fun parseAndEmit(documentSnapshot: com.google.firebase.firestore.DocumentSnapshot) {
+            if (documentSnapshot.exists()) {
+                val name = documentSnapshot.getString("name") ?: "User"
+                val userPhone = documentSnapshot.getString("phone") ?: phone
+                val role = documentSnapshot.getString("role") ?: User.ROLE_USER
+                val createdAt = documentSnapshot.getLong("createdAt") ?: System.currentTimeMillis()
+                val user = User(
+                    uid = uid,
+                    name = name,
+                    phone = userPhone,
+                    role = role,
+                    createdAt = createdAt
+                )
+                onSuccess(user)
+            } else {
+                val newUser = User(
+                    uid = uid,
+                    name = "User",
+                    phone = phone,
+                    role = User.ROLE_USER,
+                    createdAt = System.currentTimeMillis()
+                )
+                val userData = mapOf(
+                    "uid" to newUser.uid,
+                    "name" to newUser.name,
+                    "phone" to newUser.phone,
+                    "role" to newUser.role,
+                    "createdAt" to newUser.createdAt
+                )
+                userDocRef.set(userData)
+                    .addOnSuccessListener { onSuccess(newUser) }
+                    .addOnFailureListener(onFailure)
+            }
+        }
+
+        if (forceServerFetch) {
+            userDocRef.get(Source.SERVER)
+                .addOnSuccessListener { parseAndEmit(it) }
+                .addOnFailureListener {
+                    // Fall back to default/cache if server is unreachable
+                    userDocRef.get()
+                        .addOnSuccessListener { parseAndEmit(it) }
                         .addOnFailureListener(onFailure)
                 }
-            }
-            .addOnFailureListener(onFailure)
+        } else {
+            userDocRef.get()
+                .addOnSuccessListener { parseAndEmit(it) }
+                .addOnFailureListener(onFailure)
+        }
     }
 
     fun signOut() {
@@ -302,9 +339,7 @@ class AuthRepository(
 
     /** Derives a stable, unique email from a normalized phone number for Firebase Email auth. */
     private fun generateSyntheticEmail(normalizedPhone: String): String {
-        // Strip the leading '+' and append a fixed domain so Firebase accepts it as an email.
         val digits = normalizedPhone.filter { it.isDigit() }
         return "user_$digits@safeher.app"
     }
 }
-

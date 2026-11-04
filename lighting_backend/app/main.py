@@ -5,11 +5,16 @@ import logging
 import uuid
 import requests
 from datetime import datetime, timezone
+from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
-load_dotenv()  # Load .env file so DATABASE_URL etc. are available
+# Ensure .env is loaded regardless of working directory
+_backend_env = os.path.join(os.path.dirname(__file__), "..", ".env")
+if os.path.exists(_backend_env):
+    load_dotenv(_backend_env)
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 
@@ -19,12 +24,19 @@ _pg_pool = None
 
 def get_pg_pool():
     global _pg_pool
-    if _pg_pool is None and DATABASE_URL:
-        try:
-            from psycopg_pool import ConnectionPool
-            _pg_pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=5)
-        except Exception as e:
-            logger.warning("Failed to init psycopg pool in main.py: %s", e)
+    if _pg_pool is None:
+        if os.path.exists(_backend_env):
+            load_dotenv(_backend_env)
+        load_dotenv()
+        db_url = os.environ.get("DATABASE_URL")
+        if db_url:
+            try:
+                from psycopg_pool import ConnectionPool
+                _pg_pool = ConnectionPool(db_url, min_size=1, max_size=5)
+                print("[SUPABASE] Connected to PostgreSQL pool successfully.", flush=True)
+            except Exception as e:
+                logger.warning("Failed to init psycopg pool in main.py: %s", e)
+                print(f"[SUPABASE ERROR] Failed to connect: {e}", flush=True)
     return _pg_pool
 
 from app.services.routing_service import get_routes
@@ -51,14 +63,20 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
-    ],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"]
 )
+
+# ----------------------------------
+# MOUNT WEB ADMIN DASHBOARD
+# ----------------------------------
+from fastapi.staticfiles import StaticFiles
+
+_web_admin_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "web_admin"))
+if os.path.exists(_web_admin_dir):
+    app.mount("/admin", StaticFiles(directory=_web_admin_dir, html=True), name="admin")
 
 # ----------------------------------
 # REQUEST MODEL
@@ -78,6 +96,7 @@ class RouteRequest(BaseModel):
     user_id: str = ""
     session_id: str = ""
     destination_address: str = ""
+    hour: Optional[int] = None
 
 class SosEventRequest(BaseModel):
     alertId: str
@@ -151,6 +170,192 @@ def geocode_destination(query: str):
 # ROUTE ANALYSIS ENDPOINT
 # ----------------------------------
 
+def log_safety_calculation_to_terminal(request: RouteRequest, result: Dict[str, Any]):
+    """
+    Prints verbose step-by-step calculation logs to the terminal for every factor.
+    Shows: dataset queried, nodes found, nearest distance, scoring formula, raw score,
+    weight, and weighted contribution -- so juries can trace every number.
+    """
+    try:
+        eval_mode = result.get("mode", "day_mode")
+        hour = result.get("evaluation_hour", datetime.now().hour)
+        safest = result.get("safest_route", {})
+        factors = safest.get("factors", {})
+        route_id = safest.get("route_id", 1)
+        via = safest.get("via_route", "Primary Corridor")
+        diagnostics = factors.get("diagnostics", {})
+        bbox = None
+        for _d in diagnostics.values():
+            if isinstance(_d, dict) and "bounding_box" in _d:
+                bbox = _d["bounding_box"]
+                break
+
+        sep = "=" * 90
+
+        print("\n" + sep, flush=True)
+        print("[SAFEHER ROUTE SCORING ENGINE]  --  ROUTE ANALYSIS TRIGGERED VIA 'GO'", flush=True)
+        print(sep, flush=True)
+        print(f"  Origin      : ({request.source_lat:.5f}, {request.source_lon:.5f})", flush=True)
+        print(f"  Destination : ({request.destination_lat:.5f}, {request.destination_lon:.5f})"
+              f"  [{request.destination_address or 'Coordinates'}]", flush=True)
+        print(f"  Transport   : {request.mode.upper()}   |   Wall-Clock Hour: {hour:02d}:xx   |   Mode: {eval_mode.upper()}", flush=True)
+        if bbox:
+            print(f"  OSM BBox    : ({bbox.get('min_lat','?')}, {bbox.get('min_lng','?')}) -> ({bbox.get('max_lat','?')}, {bbox.get('max_lng','?')})", flush=True)
+        print(sep, flush=True)
+
+        # -----------------------------------------------------------------
+        # NIGHT MODE -- verbose 11-factor breakdown
+        # -----------------------------------------------------------------
+        if eval_mode == "night_mode":
+            print(f"  [NIGHT-MODE]  11-Factor Safety Matrix  |  Safest Route #{route_id}", flush=True)
+            print(sep, flush=True)
+
+            NIGHT_FACTOR_DISPLAY = [
+                # (key_in_diagnostics, pillar_label, friendly_name)
+                ("cctv",                  "Pillar 3: Deterrence",     "CCTV Surveillance"),
+                ("police",                "Pillar 2: Safe Harbors",   "Police & AWPS Stations"),
+                ("safe_harbors",          "Pillar 2: Safe Harbors",   "24/7 Hospitals/Pharmacies"),
+                ("lighting",              "Pillar 1: Visibility",     "Streetlights (NASA+OSM)"),
+                ("public_transit",        "Pillar 2: Safe Harbors",   "Public Transit Stations"),
+                ("footpaths",             "Pillar 1: Visibility",     "Footpaths & Sidewalks"),
+                ("road_condition",        "Pillar 1: Visibility",     "Road Surface Condition"),
+                ("accident_blackspot",    "Pillar 4: Risk Avoidance", "Accident Blackspots"),
+                ("emergency_help_centers","Pillar 2: Safe Harbors",   "Emergency Help Centers"),
+                ("cellular_coverage",     "Pillar 3: Deterrence",     "Cellular Signal Coverage"),
+                ("sos_hotspot",           "Pillar 4: Risk Avoidance", "Night SOS Hotspots"),
+            ]
+
+            for idx, (key, pillar, name) in enumerate(NIGHT_FACTOR_DISPLAY, 1):
+                diag = diagnostics.get(key, {})
+                if not diag:
+                    continue
+                nodes    = diag.get("osm_nodes_found", 0)
+                dist_m   = diag.get("nearest_dist_m", 9999)
+                rule     = diag.get("threshold_rule", "N/A")
+                score    = float(diag.get("raw_score", 0))
+                weight   = float(diag.get("weight", 0))
+                contrib  = float(diag.get("contribution", 0))
+                dataset  = diag.get("dataset", "N/A")
+                method   = diag.get("method", "")
+
+                dist_str = f"{dist_m:.0f} m" if dist_m < 9000 else ">5 km (none in corridor)"
+                nodes_label = "features" if key in ("footpaths", "bad_roads", "road_condition") else "nodes"
+
+                print(f"\n  [{idx:02d}] {pillar} >> {name}", flush=True)
+                print(f"       Dataset   : {dataset}", flush=True)
+                if method:
+                    print(f"       Method    : {method}", flush=True)
+                print(f"       Records   : {nodes} OSM {nodes_label} found inside route corridor", flush=True)
+                print(f"       Nearest   : {dist_str} from route", flush=True)
+
+                # Special blended lighting note
+                if key == "lighting":
+                    nasa_sc  = float(diag.get("nasa_radiance_score", 0))
+                    osm_sc   = float(diag.get("osm_streetlight_score", 0))
+                    print(f"       NASA Radiance Score : {nasa_sc:.1f} / 100", flush=True)
+                    print(f"       OSM Streetlight Score: {osm_sc:.1f} / 100", flush=True)
+                    print(f"       Blend Formula : (NASA_score * 0.5) + (OSM_score * 0.5) = {score:.1f}", flush=True)
+                else:
+                    print(f"       Score Rule : {rule}", flush=True)
+                    print(f"       Formula    : nearest_dist={dist_str} -> Score = {score:.1f} / 100", flush=True)
+
+                print(f"       Weight     : {weight*100:.0f}%  ({weight})", flush=True)
+                print(f"       Contribution: {score:.1f} x {weight} = {contrib:.2f} pts", flush=True)
+
+            # Summary table
+            final_trust = factors.get("final_safety_score", 0)
+            conf = factors.get("confidence", 0)
+            print("\n" + "-" * 90, flush=True)
+            print(f"  {'FACTOR':<28} {'SCORE':>6}   {'WEIGHT':>6}   {'CONTRIBUTION':>12}", flush=True)
+            print("  " + "-" * 60, flush=True)
+            total_contrib = 0.0
+            for key, pillar, name in NIGHT_FACTOR_DISPLAY:
+                diag = diagnostics.get(key, {})
+                sc  = float(diag.get("raw_score", 0))
+                wt  = float(diag.get("weight", 0))
+                ct  = float(diag.get("contribution", 0))
+                total_contrib += ct
+                print(f"  {name:<28} {sc:6.1f}   {wt*100:5.0f}%   {ct:12.2f} pts", flush=True)
+            print("  " + "-" * 60, flush=True)
+            print(f"  {'COMPOSITE TRUST SCORE (weighted)':<28} {final_trust:6.1f}   {'100%':>6}   {total_contrib:12.2f} pts", flush=True)
+
+        # -----------------------------------------------------------------
+        # DAY MODE -- verbose 6-factor breakdown
+        # -----------------------------------------------------------------
+        else:
+            print(f"  [DAY-MODE]  Traffic & Pedestrian Safety Matrix  |  Safest Route #{route_id}", flush=True)
+            print(sep, flush=True)
+
+            DAY_FACTOR_DISPLAY = [
+                ("lighting",         "Lighting Baseline"),
+                ("human_presence",   "Human Presence (Crowd)"),
+                ("activity_density", "Activity Density (POIs)"),
+                ("traffic",          "Traffic Flow"),
+                ("pedestrian",       "Pedestrian Activity"),
+                ("sos_hotspot",      "Historical SOS Safety"),
+            ]
+
+            for idx, (key, name) in enumerate(DAY_FACTOR_DISPLAY, 1):
+                diag = diagnostics.get(key, {})
+                if not diag:
+                    continue
+                dataset  = diag.get("dataset", "N/A")
+                method   = diag.get("method", "N/A")
+                formula  = diag.get("formula", "N/A")
+                api_live = diag.get("api_live", False)
+                dist_km  = diag.get("dist_to_center_km", None)
+                density  = diag.get("urban_density_factor", None)
+                score    = float(diag.get("raw_score", 0))
+                weight   = float(diag.get("weight", 0))
+                contrib  = float(diag.get("contribution", 0))
+                hotspot_count = diag.get("hotspot_count", None)
+
+                print(f"\n  [{idx:02d}] {name}", flush=True)
+                print(f"       Dataset  : {dataset}", flush=True)
+                print(f"       Method   : {method}", flush=True)
+                if dist_km is not None:
+                    print(f"       Input    : dist_to_city_center = {dist_km:.2f} km", flush=True)
+                if density is not None:
+                    print(f"       Input    : urban_density_factor = {density:.3f}", flush=True)
+                if hotspot_count is not None:
+                    print(f"       Input    : SOS hotspots near route = {hotspot_count}", flush=True)
+                print(f"       API Live : {'YES (real data used)' if api_live else 'NO  (urban density fallback model)'}", flush=True)
+                print(f"       Formula  : {formula}", flush=True)
+                print(f"       Score    : {score:.1f} / 100", flush=True)
+                print(f"       Weight   : {weight*100:.0f}%  ({weight})", flush=True)
+                print(f"       Contribution: {score:.1f} x {weight} = {contrib:.2f} pts", flush=True)
+
+            # Summary table
+            final_trust = factors.get("final_safety_score", 0)
+            conf = factors.get("confidence", 0)
+            print("\n" + "-" * 90, flush=True)
+            print(f"  {'FACTOR':<28} {'SCORE':>6}   {'WEIGHT':>6}   {'CONTRIBUTION':>12}", flush=True)
+            print("  " + "-" * 60, flush=True)
+            total_contrib = 0.0
+            for key, name in DAY_FACTOR_DISPLAY:
+                diag = diagnostics.get(key, {})
+                sc  = float(diag.get("raw_score", 0))
+                wt  = float(diag.get("weight", 0))
+                ct  = float(diag.get("contribution", 0))
+                total_contrib += ct
+                print(f"  {name:<28} {sc:6.1f}   {wt*100:5.0f}%   {ct:12.2f} pts", flush=True)
+            print("  " + "-" * 60, flush=True)
+            print(f"  {'COMPOSITE TRUST SCORE (weighted)':<28} {final_trust:6.1f}   {'100%':>6}   {total_contrib:12.2f} pts", flush=True)
+
+        # -----------------------------------------------------------------
+        # Final verdict
+        # -----------------------------------------------------------------
+        final_trust = factors.get("final_safety_score", 0)
+        conf = factors.get("confidence", 0)
+        risk = "LOW RISK (SAFEST ROUTE)" if final_trust >= 75 else ("MEDIUM RISK" if final_trust >= 50 else "HIGH RISK")
+        print("\n" + sep, flush=True)
+        print(f"  [RESULT]  COMPOSITE TRUST SCORE : {final_trust:.1f}%   |   Confidence : {conf*100:.0f}%   |   {risk}", flush=True)
+        print(sep + "\n", flush=True)
+
+    except Exception as log_err:
+        print(f"[Log Error]: {log_err}", flush=True)
+
+
 @app.post("/analyze-route")
 def analyze_route(request: RouteRequest):
 
@@ -208,8 +413,12 @@ def analyze_route(request: RouteRequest):
 
         result = analyze_multi_factor_routes(
             routes,
-            interval_meters=300
+            interval_meters=300,
+            hour=request.hour
         )
+
+        # Print prominent step-by-step logs to terminal for jury demonstration
+        log_safety_calculation_to_terminal(request, result)
 
         # ----------------------------------
         # GET SAFEST ROUTE
@@ -374,6 +583,8 @@ def analyze_route(request: RouteRequest):
                 "sos_hotspot_count":  route.get("sos_hotspot_count", 0),
                 "sos_hotspot_points": route.get("sos_hotspot_points", []),
 
+                "mode": route.get("mode", "day_mode"),
+                "night_factors": factors if factors.get("mode") == "night_mode" else None,
                 "via_route": route.get("via_route", ""),
                 "darkest_point_score": route_darkest.get("light_score") if route_darkest else None,
                 "coordinates": route.get("coordinates", []),
@@ -522,6 +733,8 @@ def analyze_route(request: RouteRequest):
             "status": "success",
 
             "total_routes": result["total_routes"],
+            "mode": result.get("mode", "day_mode"),
+            "evaluation_hour": result.get("evaluation_hour"),
 
             "safest_route": safest_route_response,
 
@@ -608,6 +821,7 @@ class RouteFeedbackRequest(BaseModel):
     dest_lat: float = 0.0
     dest_lng: float = 0.0
     destination_address: str = ""
+    hour: Optional[int] = None
     transport_mode: str = "driving"
     was_safe: bool = False
     reasons: str = ""         # semicolon-separated
@@ -667,6 +881,7 @@ class SafestRouteRequest(BaseModel):
     dest_lat: float = 0.0
     dest_lng: float = 0.0
     destination_address: str = ""
+    hour: Optional[int] = None
     transport_mode: str = "driving"
     composite_score: float = 0.0
     risk_label: str = ""
