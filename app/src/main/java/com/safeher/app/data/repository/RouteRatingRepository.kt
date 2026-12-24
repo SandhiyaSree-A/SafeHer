@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
+import com.safeher.app.data.BackendConfig
 import com.safeher.app.data.model.Journey
 import com.safeher.app.data.model.RouteFeedback
 import com.safeher.app.data.model.RouteOption
@@ -294,7 +295,7 @@ class RouteRatingRepository(
 
             // 3. Sync to Supabase via backend endpoint
             try {
-                val backendUrl = URL("http://10.0.2.2:8080/safest-routes")
+                val backendUrl = URL(BackendConfig.ENDPOINT_SAFEST_ROUTES)
                 val backendConn = backendUrl.openConnection() as java.net.HttpURLConnection
                 backendConn.requestMethod = "POST"
                 backendConn.doOutput = true
@@ -381,7 +382,7 @@ class RouteRatingRepository(
 
             // 3. Sync to Supabase via backend endpoint
             try {
-                val backendUrl = URL("http://10.0.2.2:8080/route-feedback")
+                val backendUrl = URL(BackendConfig.ENDPOINT_ROUTE_FEEDBACK)
                 val backendConn = backendUrl.openConnection() as java.net.HttpURLConnection
                 backendConn.requestMethod = "POST"
                 backendConn.doOutput = true

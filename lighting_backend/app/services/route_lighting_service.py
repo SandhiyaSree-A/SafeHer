@@ -100,17 +100,14 @@ def analyze_route_lighting(
                 point["longitude"]
             )
         else:
-            # Deterministic lighting calculation based on urban infrastructure distance
-            # Urban core (Anna Salai, Poonamallee High Rd) has high continuous streetlamps; outer lanes have dim lighting
-            import math
-            dist_to_core = math.hypot(point["latitude"] - 13.0827, point["longitude"] - 80.2707) * 111.0
-            radiance_estimate = max(5.0, 48.0 - (dist_to_core * 1.5))
-            light_score = min(92.0, max(25.0, radiance_estimate * 1.8))
+            # Location-agnostic neutral fallback when NASA VNP46A2 tile is unavailable
+            radiance_estimate = 15.0
+            light_score = 50.0
             result = {
                 "latitude": point["latitude"],
                 "longitude": point["longitude"],
-                "selected_radiance": round(radiance_estimate, 2),
-                "light_score": round(light_score, 1)
+                "selected_radiance": radiance_estimate,
+                "light_score": light_score
             }
 
         result["point_number"] = index

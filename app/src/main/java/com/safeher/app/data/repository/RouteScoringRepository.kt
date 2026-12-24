@@ -1,6 +1,7 @@
 package com.safeher.app.data.repository
 
 import com.google.firebase.FirebaseApp
+import com.safeher.app.data.BackendConfig
 import com.safeher.app.data.offline.OfflineSyncRepository
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.maps.android.PolyUtil
@@ -112,7 +113,7 @@ class RouteScoringRepository {
         userId: String = "",
         sessionId: String = ""
     ): List<RouteOption> {
-        val endpointUrl = "http://10.0.2.2:8080/analyze-route"
+        val endpointUrl = BackendConfig.ENDPOINT_ANALYZE_ROUTE
         val url = URL(endpointUrl)
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"

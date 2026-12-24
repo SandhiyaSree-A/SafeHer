@@ -9,6 +9,7 @@ def calculate_activity_density_score(lat, lng):
     if count is None:
         return None, "Overpass OSM data unavailable"
     
-    # Normalize: Assuming 20 POIs in the radius is considered 100% "active"
-    score = min(100, (count / 20.0) * 100)
-    return score, None
+    # Logarithmic normalization so village markets/shops (3-8 POIs) aren't crushed to near-zero
+    import math
+    score = min(100.0, (math.log1p(max(0, count)) / math.log1p(20.0)) * 100.0)
+    return round(score, 1), None

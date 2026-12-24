@@ -1,6 +1,12 @@
 package com.safeher.app.ui.journey
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -45,6 +51,13 @@ fun JourneyTabContent(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
+
+    val journeyPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        // Always start active navigation after permission prompt so navigation is never blocked
+        viewModel.startJourney(context, user.uid)
+    }
 
     LaunchedEffect(currentLocation) {
         currentLocation?.let { location ->
@@ -489,7 +502,7 @@ fun JourneyTabContent(
         if (!uiState.isJourneyActive) {
             var routePanelExpanded by remember(uiState.routes) { mutableStateOf(uiState.routes.isNotEmpty()) }
             val collapsedHeight = 48.dp
-            val expandedHeight = if (uiState.routes.isEmpty()) collapsedHeight else 320.dp
+            val expandedHeight = if (uiState.routes.isEmpty()) collapsedHeight else 420.dp
             val panelHeight by androidx.compose.animation.core.animateDpAsState(
                 targetValue = if (routePanelExpanded) expandedHeight else collapsedHeight,
                 animationSpec = androidx.compose.animation.core.tween(durationMillis = 300),
@@ -503,7 +516,7 @@ fun JourneyTabContent(
                 shadowElevation = 8.dp,
                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxSize()) {
                     // Drag handle — tap or drag up to expand / tap to collapse
                     Box(
                         modifier = Modifier
@@ -522,7 +535,12 @@ fun JourneyTabContent(
                     }
 
                     if (routePanelExpanded) {
-                        Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                        ) {
                             if (uiState.routes.isEmpty()) {
                                 Box(
                                     modifier = Modifier
@@ -576,7 +594,7 @@ fun JourneyTabContent(
                                 LazyColumn(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = 220.dp),
+                                        .weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     itemsIndexed(uiState.routes) { index, route ->
@@ -605,7 +623,22 @@ fun JourneyTabContent(
                                     }
                                 } else {
                                     Button(
-                                        onClick = { viewModel.startJourney(context, user.uid) },
+                                        onClick = {
+                                            val missingPerms = mutableListOf<String>()
+                                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                                                missingPerms.add(Manifest.permission.SEND_SMS)
+                                            }
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                missingPerms.add(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                            if (missingPerms.isNotEmpty()) {
+                                                journeyPermissionLauncher.launch(missingPerms.toTypedArray())
+                                            } else {
+                                                viewModel.startJourney(context, user.uid)
+                                            }
+                                        },
                                         enabled = !uiState.isLoading,
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
                                         modifier = Modifier.fillMaxWidth()

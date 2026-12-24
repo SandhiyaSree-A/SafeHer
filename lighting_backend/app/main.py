@@ -707,7 +707,31 @@ def analyze_route(request: RouteRequest):
             except Exception as db_err:
                 logger.warning("Trust score DB operation failed: %s", db_err)
 
-        # ── Attach historical context to each route in the response ───────────
+        # ── Attach historical context & blend community feedback into ranking ──
+        feedback_adjustments = {}
+        if pool:
+            try:
+                with pool.connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("""
+                            SELECT route_id,
+                                   SUM(CASE WHEN was_safe THEN 1 ELSE 0 END) AS safe_votes,
+                                   SUM(CASE WHEN NOT was_safe THEN 1 ELSE 0 END) AS unsafe_votes
+                            FROM route_feedback
+                            WHERE ABS(dest_lat - %s) < 0.005
+                              AND ABS(dest_lng - %s) < 0.005
+                              AND transport_mode = %s
+                            GROUP BY route_id
+                        """, (request.destination_lat, request.destination_lon, request.mode))
+                        for row in cur.fetchall():
+                            safe_v, unsafe_v = row[1] or 0, row[2] or 0
+                            total_v = safe_v + unsafe_v
+                            if total_v > 0:
+                                # Up to +/- 10 point adjustment based on community feedback ratio
+                                feedback_adjustments[row[0]] = round(((safe_v - unsafe_v) / total_v) * 10.0, 2)
+            except Exception as fb_err:
+                logger.warning("Feedback adjustment query failed: %s", fb_err)
+
         for r in all_routes:
             hist = historical_averages.get(r["route_id"])
             if hist:
@@ -721,8 +745,23 @@ def analyze_route(request: RouteRequest):
                     "avg_sos_hotspot":      round(hist["avg_sos_hotspot"] or 0, 2) if hist["avg_sos_hotspot"] is not None else None,
                     "avg_confidence":       round(hist["avg_confidence"] or 1.0, 3),
                 }
+                # Blend 85% live score + 15% historical corridor trust
+                r["composite_score"] = round(
+                    r["composite_score"] * 0.85 + (hist["avg_composite"] or r["composite_score"]) * 0.15, 1
+                )
             else:
                 r["historical_trust"] = None  # no prior data for this route
+
+            adj = feedback_adjustments.get(r["route_id"], 0.0)
+            if adj != 0.0:
+                r["composite_score"] = round(min(100.0, max(0.0, r["composite_score"] + adj)), 1)
+
+        # Re-select safest_route_response if community feedback/history changed the top route
+        if all_routes:
+            best_route = max(all_routes, key=lambda x: x.get("composite_score", 0.0))
+            safest_route_response["route_id"] = best_route["route_id"]
+            safest_route_response["distance_km"] = best_route["distance_km"]
+            safest_route_response["duration_minutes"] = best_route["duration_minutes"]
 
         # ----------------------------------
         # FINAL API RESPONSE
@@ -928,3 +967,41 @@ def save_safest_route(req: SafestRouteRequest):
     except Exception as e:
         logger.error(f"Error saving safest route: {e}", exc_info=True)
         return {"status": "error", "reason": str(e)}
+
+
+# ----------------------------------
+# SERVER-SIDE JOURNEY HEARTBEAT WATCHDOG
+# ----------------------------------
+
+_ACTIVE_HEARTBEATS: Dict[str, Dict[str, Any]] = {}
+
+class HeartbeatRequest(BaseModel):
+    journey_id: str
+    user_id: str
+    lat: float
+    lng: float
+    status: str = "active"  # active | completed
+
+@app.post("/journey-heartbeat")
+def record_journey_heartbeat(req: HeartbeatRequest):
+    if req.status == "completed":
+        _ACTIVE_HEARTBEATS.pop(req.journey_id, None)
+        return {"status": "cleared", "journey_id": req.journey_id}
+    _ACTIVE_HEARTBEATS[req.journey_id] = {
+        "journey_id": req.journey_id,
+        "user_id": req.user_id,
+        "lat": req.lat,
+        "lng": req.lng,
+        "last_seen": datetime.now(tz=timezone.utc).timestamp(),
+    }
+    return {"status": "ok", "journey_id": req.journey_id}
+
+@app.get("/check-stale-journeys")
+def check_stale_journeys(timeout_seconds: int = 300):
+    now = datetime.now(tz=timezone.utc).timestamp()
+    stale = [
+        {**info, "silent_seconds": int(now - info["last_seen"])}
+        for info in _ACTIVE_HEARTBEATS.values()
+        if (now - info["last_seen"]) >= timeout_seconds
+    ]
+    return {"stale_count": len(stale), "stale_journeys": stale}

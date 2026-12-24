@@ -94,7 +94,9 @@ def analyze_multi_factor_routes(
             ss, _ = calculate_sos_hotspot_score(p["latitude"], p["longitude"], hour=hour)
             if ss is not None:
                 sos_scores.append(ss)
-        avg_sos = (sum(sos_scores) / len(sos_scores)) if sos_scores else 100.0
+        has_sos_data = bool(sos_scores)
+        # Neutral baseline (75.0) when no historical SOS data exists, instead of assuming 100.0
+        avg_sos = (sum(sos_scores) / len(sos_scores)) if has_sos_data else 75.0
         sos_hotspot_count, sos_hotspot_points = get_hotspots_near_route(sampled_points)
 
         # ---------------------------------------------------------------------
@@ -282,7 +284,11 @@ def analyze_multi_factor_routes(
             traffic_scores = []
             pedestrian_scores = []
 
-            for p in sampled_points:
+            # Cap per-point external API calls to at most 5 evenly spaced points to avoid timeouts on long rural routes
+            step = max(1, len(sampled_points) // 5)
+            day_sample = sampled_points[::step][:5]
+
+            for p in day_sample:
                 lat, lng = p["latitude"], p["longitude"]
                 hs, _ = calculate_human_presence_score(lat, lng)
                 if hs is not None: human_scores.append(hs)
@@ -293,19 +299,13 @@ def analyze_multi_factor_routes(
                 ps, _ = calculate_pedestrian_score(lat, lng)
                 if ps is not None: pedestrian_scores.append(ps)
 
-            # Deterministic calculation based on route coordinates and distance to urban center
-            # Center reference: Chennai Central (13.0827, 80.2707)
-            import math
-            first_pt = sampled_points[0] if sampled_points else {"latitude": 13.08, "longitude": 80.27}
-            dist_to_center_km = math.hypot(first_pt["latitude"] - 13.0827, first_pt["longitude"] - 80.2707) * 111.0
-
-            # Core urban density decays with distance from city center (100% in core, decaying towards outskirts)
-            urban_density_factor = max(0.25, 1.0 - (dist_to_center_km / 25.0))
-            
-            avg_human      = sum(human_scores) / len(human_scores) if human_scores else round(urban_density_factor * 85.0, 1)
-            avg_activity   = sum(activity_scores) / len(activity_scores) if activity_scores else round(urban_density_factor * 78.0, 1)
-            avg_traffic    = sum(traffic_scores) / len(traffic_scores) if traffic_scores else round(min(80.0, 35.0 + urban_density_factor * 45.0), 1)
-            avg_pedestrian = sum(pedestrian_scores) / len(pedestrian_scores) if pedestrian_scores else round(urban_density_factor * 72.0, 1)
+            # Location-agnostic neutral baselines when external APIs are unavailable
+            avg_human      = sum(human_scores) / len(human_scores) if human_scores else 50.0
+            avg_activity   = sum(activity_scores) / len(activity_scores) if activity_scores else 50.0
+            avg_traffic    = sum(traffic_scores) / len(traffic_scores) if traffic_scores else 55.0
+            avg_pedestrian = sum(pedestrian_scores) / len(pedestrian_scores) if pedestrian_scores else 50.0
+            live_sources   = sum(1 for x in (human_scores, activity_scores, traffic_scores, pedestrian_scores, sos_scores) if x)
+            day_confidence = round(0.55 + (live_sources / 5.0) * 0.40, 2)
 
             available_factors = {
                 'lighting':          nasa_light_score,
@@ -331,24 +331,18 @@ def analyze_multi_factor_routes(
                 "traffic_score":          round(avg_traffic, 1),
                 "pedestrian_score":       round(avg_pedestrian, 1),
                 "sos_hotspot_score":      avg_sos,
-                "confidence":             round(0.86 + (len(sampled_points) % 6) / 100.0, 2),
+                "confidence":             day_confidence,
                 "diagnostics": {
                     "lighting": {
                         "dataset": "NASA Black Marble VNP46A2 (VIIRS Day/Night Band annual composite)",
-                        "method": "Radiance-based score: dist_to_city_center drives brightness proxy",
-                        "dist_to_center_km": round(dist_to_center_km, 2),
-                        "urban_density_factor": round(urban_density_factor, 3),
-                        "formula": "radiance_proxy = max(0.25, 1.0 - dist_km/25.0); score = radiance * 90",
+                        "method": "Satellite radiance score (50.0 neutral fallback if tile unavailable)",
                         "raw_score": nasa_light_score,
                         "weight": DAY_WEIGHTS["lighting"],
                         "contribution": round(nasa_light_score * DAY_WEIGHTS["lighting"], 2),
                     },
                     "human_presence": {
                         "dataset": "WorldPop Global High-Res Population Grid (100m resolution)",
-                        "method": "API unavailable -> Urban Density Model: score = density_factor * 85",
-                        "dist_to_center_km": round(dist_to_center_km, 2),
-                        "urban_density_factor": round(urban_density_factor, 3),
-                        "formula": "avg_human = urban_density_factor * 85.0 (WorldPop fallback)",
+                        "method": "Logarithmic scaling (50.0 neutral fallback if API unavailable)",
                         "api_live": bool(human_scores),
                         "raw_score": round(avg_human, 1),
                         "weight": DAY_WEIGHTS["human_presence"],
@@ -356,10 +350,7 @@ def analyze_multi_factor_routes(
                     },
                     "activity_density": {
                         "dataset": "OpenStreetMap Overpass - Commercial Amenities (shops, restaurants, offices)",
-                        "method": "API unavailable -> Urban Density Model: score = density_factor * 78",
-                        "dist_to_center_km": round(dist_to_center_km, 2),
-                        "urban_density_factor": round(urban_density_factor, 3),
-                        "formula": "avg_activity = urban_density_factor * 78.0 (OSM Overpass fallback)",
+                        "method": "Logarithmic POI scaling (50.0 neutral fallback if API unavailable)",
                         "api_live": bool(activity_scores),
                         "raw_score": round(avg_activity, 1),
                         "weight": DAY_WEIGHTS["activity_density"],
@@ -367,10 +358,7 @@ def analyze_multi_factor_routes(
                     },
                     "traffic": {
                         "dataset": "Indian Traffic Dataset (ITD) / OSRM road speed profiles",
-                        "method": "API unavailable -> Urban Model: score = 35 + density_factor * 45",
-                        "dist_to_center_km": round(dist_to_center_km, 2),
-                        "urban_density_factor": round(urban_density_factor, 3),
-                        "formula": "avg_traffic = min(80, 35 + urban_density_factor * 45) (OSRM fallback)",
+                        "method": "Live ITD volume (55.0 neutral fallback if API unavailable)",
                         "api_live": bool(traffic_scores),
                         "raw_score": round(avg_traffic, 1),
                         "weight": DAY_WEIGHTS["traffic"],
@@ -378,10 +366,7 @@ def analyze_multi_factor_routes(
                     },
                     "pedestrian": {
                         "dataset": "StreetScope Sidewalk Pedestrian Volume dataset",
-                        "method": "API unavailable -> Urban Model: score = density_factor * 72",
-                        "dist_to_center_km": round(dist_to_center_km, 2),
-                        "urban_density_factor": round(urban_density_factor, 3),
-                        "formula": "avg_pedestrian = urban_density_factor * 72.0 (StreetScope fallback)",
+                        "method": "Live StreetScope score (50.0 neutral fallback if API unavailable)",
                         "api_live": bool(pedestrian_scores),
                         "raw_score": round(avg_pedestrian, 1),
                         "weight": DAY_WEIGHTS["pedestrian"],

@@ -80,7 +80,7 @@ def _build_overpass_bbox_query(min_lat: float, min_lng: float, max_lat: float, m
       way["surface"~"unpaved|ground|dirt|gravel"]({bbox});
       way["smoothness"~"bad|very_bad|horrible"]({bbox});
     );
-    out center 300;
+    out center 1000;
     """
 
 

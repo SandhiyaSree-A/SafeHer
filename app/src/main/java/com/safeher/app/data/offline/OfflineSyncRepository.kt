@@ -2,6 +2,7 @@ package com.safeher.app.data.offline
 
 import android.content.Context
 import com.google.firebase.firestore.FirebaseFirestore
+import com.safeher.app.data.BackendConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.tasks.await
@@ -65,7 +66,7 @@ class OfflineSyncRepository private constructor(context: Context) {
     }
 
     private suspend fun postSosEventPg(alertId: String, alert: Map<String, Any?>) = withContext(Dispatchers.IO) {
-        val endpoint = "http://10.0.2.2:8080/sos-events"
+        val endpoint = BackendConfig.ENDPOINT_SOS_EVENTS
         val location = alert["location"] as? Map<*, *>
         val lat = (location?.get("lat") as? Number)?.toDouble() ?: 0.0
         val lng = (location?.get("lng") as? Number)?.toDouble() ?: 0.0

@@ -9,7 +9,7 @@ def calculate_human_presence_score(lat, lng):
     if pop is None:
         return None, "WorldPop data unavailable"
     
-    # Normalize: Assuming max population density we care about is 1000 people per 500m radius
-    # You can adjust this threshold based on realistic bounds.
-    score = min(100, (pop / 1000.0) * 100)
-    return score, None
+    # Logarithmic normalization so both village centers (~100-300) and dense cities (~1000+) scale smoothly
+    import math
+    score = min(100.0, (math.log1p(max(0, pop)) / math.log1p(1000.0)) * 100.0)
+    return round(score, 1), None
